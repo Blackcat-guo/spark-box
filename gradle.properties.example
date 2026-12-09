@@ -1,0 +1,9 @@
+org.gradle.jvmargs=-Xmx2560m -Dfile.encoding=UTF-8
+android.useAndroidX=true
+kotlin.code.style=official
+android.nonTransitiveRClass=true
+android.defaults.buildfeatures.buildconfig=true
+# 本机是 aarch64，AGP 从 maven 下载的 aapt2 是 x86_64 跑不起来，
+# 所以本机需要在本机 ~/.gradle/gradle.properties 里单独加：
+#   android.aapt2FromMavenOverride=/usr/bin/aapt2
+# 不要提交进仓库，否则 x86_64 的 CI 会找不到该路径。
