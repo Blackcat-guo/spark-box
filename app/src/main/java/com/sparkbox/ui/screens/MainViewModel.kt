@@ -16,6 +16,7 @@ import com.sparkbox.webview.CookieCodec
 import com.sparkbox.webview.DouyinDomScript
 import com.sparkbox.webview.LoginFlow
 import com.sparkbox.webview.WebSessionGateway
+import com.sparkbox.work.SparkScheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -66,6 +67,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var running = false
 
     init {
+        viewModelScope.launch {
+            val hour = db.settingDao().get(KEY_SCHEDULE_HOUR)?.toIntOrNull()?.coerceIn(0, 23) ?: 9
+            SparkScheduler.schedule(getApplication(), hour)
+        }
         viewModelScope.launch {
             combine(
                 db.accountDao().observeAll(),
@@ -169,8 +174,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun note(message: String) = setMessage(message)
 
     fun setScheduleHour(hour: Int) {
+        val value = hour.coerceIn(0, 23)
         viewModelScope.launch {
-            db.settingDao().put(KEY_SCHEDULE_HOUR, hour.coerceIn(0, 23).toString())
+            db.settingDao().put(KEY_SCHEDULE_HOUR, value.toString())
+            SparkScheduler.schedule(getApplication(), value)
         }
     }
 
