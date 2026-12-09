@@ -26,7 +26,8 @@ object ScheduleMath {
     fun isWithinWindow(now: Long, windowStart: Int, windowEnd: Int): Boolean {
         if (windowStart !in 0..23 || windowEnd !in 0..23) return false
         if (windowStart > windowEnd) return false
-        val hour = Calendar.getInstance().apply { timeInMillis = now }.get(Calendar.HOUR_OF_DAY)
-        return hour in windowStart..windowEnd
+        val cal = Calendar.getInstance().apply { timeInMillis = now }
+        val minuteOfDay = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        return minuteOfDay in (windowStart * 60)..(windowEnd * 60)
     }
 }
