@@ -37,7 +37,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sparkbox.ui.screens.BackupScreen
 import com.sparkbox.ui.screens.BindScreen
+import com.sparkbox.ui.screens.DiagnosticScreen
 import com.sparkbox.ui.screens.HomeScreen
 import com.sparkbox.ui.screens.HomeState
 import com.sparkbox.ui.screens.LoginScreen
@@ -76,6 +78,8 @@ private sealed class Route {
     data class Login(val slot: Int) : Route()
     data object Bind : Route()
     data object Templates : Route()
+    data object Backup : Route()
+    data object Diagnostic : Route()
 }
 
 @Composable
@@ -116,6 +120,10 @@ private fun AppRoot(vm: MainViewModel) {
             onCancel = { route = Route.Main }
         )
 
+        Route.Backup -> BackupScreen(onBack = { route = Route.Main })
+
+        Route.Diagnostic -> DiagnosticScreen(onBack = { route = Route.Main })
+
         Route.Main -> MainScaffold(
             state = state,
             context = context,
@@ -133,8 +141,8 @@ private fun AppRoot(vm: MainViewModel) {
                 }
             },
             onTemplates = { route = Route.Templates },
-            onBackup = { vm.note("加密备份页将在加固任务接入") },
-            onDiagnostics = { vm.note("诊断页将在加固任务接入") },
+            onBackup = { route = Route.Backup },
+            onDiagnostics = { route = Route.Diagnostic },
             onRisk = { vm.note("已确认风险声明") }
         )
     }

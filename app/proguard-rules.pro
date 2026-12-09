@@ -2,3 +2,6 @@
 -keepattributes *Annotation*
 -keep class com.sparkbox.data.** { *; }
 -keep class com.sparkbox.domain.** { *; }
+-keep class com.sparkbox.backup.** { *; }
+-keepclassmembers class com.sparkbox.backup.** { *; }
+-keep class com.sparkbox.diag.** { *; }
