@@ -9,6 +9,12 @@ import com.sparkbox.data.SendLog
 import com.sparkbox.data.SparkDatabase
 import com.sparkbox.domain.ScheduleMath
 import com.sparkbox.domain.SparkService
+import com.sparkbox.domain.TemplatePersistence
+import com.sparkbox.security.AccountCipher
+import com.sparkbox.security.KeystoreKeys
+import com.sparkbox.webview.CookieCodec
+import com.sparkbox.webview.DouyinDomScript
+import com.sparkbox.webview.LoginFlow
 import com.sparkbox.webview.WebSessionGateway
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,14 +22,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 data class AccountRow(
+    val id: Long,
     val slot: Int,
     val nickname: String,
     val avatarUrl: String,
@@ -75,11 +80,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ?.value?.toBooleanStrictOrNull() ?: true
                 val delay = settings.firstOrNull { it.key == KEY_RANDOM_DELAY }
                     ?.value?.toIntOrNull()?.coerceIn(0, 300) ?: SparkService.DEFAULT_RANDOM_DELAY_SECONDS
-                val templates = parseTemplates(settings.firstOrNull { it.key == KEY_TEMPLATES }?.value)
+                val templates = TemplatePersistence.decode(settings.firstOrNull { it.key == KEY_TEMPLATES }?.value)
                 val now = System.currentTimeMillis()
                 HomeState(
                     accounts = accounts.map {
-                        AccountRow(it.slot, it.nickname, it.avatarUrl, it.status, it.lastCheckedAt)
+                        AccountRow(
+                            id = it.id,
+                            slot = it.slot,
+                            nickname = it.nickname,
+                            avatarUrl = it.avatarUrl,
+                            status = it.status,
+                            lastCheckedAt = it.lastCheckedAt
+                        )
                     },
                     binding = binding,
                     logs = logs,
@@ -174,7 +186,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setTemplates(templates: List<String>) {
         val clean = templates.map { it.trim() }.filter { it.isNotEmpty() }
-        viewModelScope.launch { db.settingDao().put(KEY_TEMPLATES, Json.encodeToString(clean)) }
+        viewModelScope.launch { db.settingDao().put(KEY_TEMPLATES, TemplatePersistence.encode(clean)) }
     }
 
     fun saveBinding(binding: Binding) {
@@ -185,17 +197,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { db.accountDao().upsert(account) }
     }
 
+    /** 读取某个账号的会话列表（绑定页用）。WebView 网关必须在主线程创建。 */
+    suspend fun loadConversationsForSlot(slot: Int): List<DouyinDomScript.Conversation> {
+        val account = db.accountDao().bySlot(slot) ?: return emptyList()
+        val gateway = withContext(Dispatchers.Main) { obtainGateway() }
+        return withContext(Dispatchers.Default) {
+            try {
+                val cookies = CookieCodec.parseCookieHeader(
+                    cipher.decryptCookie(account.cookieCipher, account.slot)
+                )
+                gateway.clearSession()
+                gateway.injectCookies(cookies)
+                val page = gateway.loadChatPage()
+                if (!page.loggedIn || !page.chatReady) emptyList() else gateway.listConversations()
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+    }
+
+    private val cipher = AccountCipher(
+        keySupplier = { KeystoreKeys.secretKey(SparkService.KEY_ALIAS, allowSlowWork = true) },
+        persistent = true
+    )
+
     private fun obtainGateway(): WebSessionGateway =
         gateway ?: WebSessionGateway(getApplication<Application>()).also { gateway = it }
 
     private fun setMessage(message: String) {
         _state.value = _state.value.copy(message = message)
-    }
-
-    private fun parseTemplates(json: String?): List<String> = try {
-        if (json.isNullOrBlank()) emptyList() else Json.decodeFromString<List<String>>(json)
-    } catch (e: Exception) {
-        emptyList()
     }
 
     private fun dayString(now: Long): String =

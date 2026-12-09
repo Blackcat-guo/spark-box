@@ -32,10 +32,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.sparkbox.ui.screens.BindScreen
 import com.sparkbox.ui.screens.HomeScreen
+import com.sparkbox.ui.screens.HomeState
+import com.sparkbox.ui.screens.LoginScreen
 import com.sparkbox.ui.screens.MainViewModel
 import com.sparkbox.ui.screens.RecordsScreen
 import com.sparkbox.ui.screens.SettingsScreen
+import com.sparkbox.ui.screens.TemplateScreen
 import com.sparkbox.ui.theme.IosColors
 import com.sparkbox.ui.theme.SparkBoxTheme
 
@@ -53,11 +57,92 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private sealed class Route {
+    data object Main : Route()
+    data class Login(val slot: Int) : Route()
+    data object Bind : Route()
+    data object Templates : Route()
+}
+
 @Composable
 private fun AppRoot(vm: MainViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
-    var tab by remember { mutableStateOf(0) }
+    var route by remember { mutableStateOf<Route>(Route.Main) }
     val context = LocalContext.current
+
+    when (val current = route) {
+        is Route.Login -> LoginScreen(
+            slot = current.slot,
+            onDone = { nickname ->
+                vm.note("账号 " + (if (current.slot == 0) "A" else "B") + " 已登录：" + nickname)
+                route = Route.Main
+            },
+            onCancel = { route = Route.Main }
+        )
+
+        Route.Bind -> BindScreen(
+            accountA = state.accounts.firstOrNull { it.slot == 0 },
+            accountB = state.accounts.firstOrNull { it.slot == 1 },
+            onLoad = vm::loadConversationsForSlot,
+            onSave = { binding ->
+                vm.saveBinding(binding)
+                vm.note("绑定已保存")
+                route = Route.Main
+            },
+            onCancel = { route = Route.Main }
+        )
+
+        Route.Templates -> TemplateScreen(
+            initial = state.templates,
+            onSave = { templates ->
+                vm.setTemplates(templates)
+                vm.note("模板已保存")
+                route = Route.Main
+            },
+            onCancel = { route = Route.Main }
+        )
+
+        Route.Main -> MainScaffold(
+            state = state,
+            context = context,
+            onNowRun = vm::nowRun,
+            onCheckLogin = vm::checkLogin,
+            onScheduleHour = vm::setScheduleHour,
+            onRetryEnabled = vm::setRetryEnabled,
+            onRandomDelay = vm::setRandomDelayMax,
+            onLogin = { slot -> route = Route.Login(slot) },
+            onBind = {
+                if (state.accounts.size < 2) {
+                    vm.note("请先登录账号 A 和账号 B")
+                } else {
+                    route = Route.Bind
+                }
+            },
+            onTemplates = { route = Route.Templates },
+            onBackup = { vm.note("加密备份页将在加固任务接入") },
+            onDiagnostics = { vm.note("诊断页将在加固任务接入") },
+            onRisk = { vm.note("已确认风险声明") }
+        )
+    }
+}
+
+@Composable
+private fun MainScaffold(
+    state: HomeState,
+    context: Context,
+    onNowRun: () -> Unit,
+    onCheckLogin: () -> Unit,
+    onScheduleHour: (Int) -> Unit,
+    onRetryEnabled: (Boolean) -> Unit,
+    onRandomDelay: (Int) -> Unit,
+    onLogin: (Int) -> Unit,
+    onBind: () -> Unit,
+    onTemplates: () -> Unit,
+    onBackup: () -> Unit,
+    onDiagnostics: () -> Unit,
+    onRisk: () -> Unit
+) {
+    var tab by remember { mutableStateOf(0) }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Row(
@@ -72,21 +157,21 @@ private fun AppRoot(vm: MainViewModel) {
         when (tab) {
             0 -> HomeScreen(
                 state = state,
-                onNowRun = vm::nowRun,
-                onCheckLogin = vm::checkLogin,
-                onLogin = { slot -> vm.note("账号 " + (if (slot == 0) "A" else "B") + " 登录页将在下一步接入") },
-                onBind = { vm.note("会话绑定页将在下一步接入") }
+                onNowRun = onNowRun,
+                onCheckLogin = onCheckLogin,
+                onLogin = onLogin,
+                onBind = onBind
             )
             1 -> RecordsScreen(state.logs) { text -> shareText(context, text) }
             else -> SettingsScreen(
                 state = state,
-                onScheduleHour = vm::setScheduleHour,
-                onRetryEnabled = vm::setRetryEnabled,
-                onRandomDelay = vm::setRandomDelayMax,
-                onTemplates = vm::setTemplates,
-                onBackup = { vm.note("加密备份页将在加固任务接入") },
-                onDiagnostics = { vm.note("诊断页将在加固任务接入") },
-                onRisk = { vm.note("已确认风险声明") }
+                onScheduleHour = onScheduleHour,
+                onRetryEnabled = onRetryEnabled,
+                onRandomDelay = onRandomDelay,
+                onTemplatesManage = onTemplates,
+                onBackup = onBackup,
+                onDiagnostics = onDiagnostics,
+                onRisk = onRisk
             )
         }
     }

@@ -35,12 +35,11 @@ fun SettingsScreen(
     onScheduleHour: (Int) -> Unit,
     onRetryEnabled: (Boolean) -> Unit,
     onRandomDelay: (Int) -> Unit,
-    onTemplates: (List<String>) -> Unit,
+    onTemplatesManage: () -> Unit,
     onBackup: () -> Unit,
     onDiagnostics: () -> Unit,
     onRisk: () -> Unit
 ) {
-    var draft by remember { mutableStateOf("") }
     Column(
         Modifier.fillMaxSize()
             .verticalScroll(rememberScrollState())
@@ -80,39 +79,8 @@ fun SettingsScreen(
         }
 
         SectionCard("消息模板") {
-            if (state.templates.isEmpty()) {
-                Text(
-                    "当前使用默认模板。添加后每天随机选择一条。",
-                    Modifier.padding(16.dp),
-                    fontSize = 13.sp,
-                    color = Color.Gray
-                )
-            }
-            state.templates.forEach { template ->
-                IosRow(template) {
-                    TextButton(onClick = { onTemplates(state.templates - template) }) {
-                        Text("删除")
-                    }
-                }
-            }
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                label = { Text("新增模板（可用 {date} {days} {nickname} {time}）") },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                singleLine = false,
-                maxLines = 2
-            )
-            TextButton(
-                onClick = {
-                    if (draft.isNotBlank()) {
-                        onTemplates(state.templates + draft.trim())
-                        draft = ""
-                    }
-                },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-            ) {
-                Text("添加模板")
+            IosRow("已配置 " + state.templates.size + " 条模板") {
+                TextButton(onClick = onTemplatesManage) { Text("管理") }
             }
         }
 
