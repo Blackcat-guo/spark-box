@@ -1,0 +1,7 @@
+/local.properties
+/.idea
+/build
+/app/build
+/.superpowers/
+*.iml
+.DS_Store
