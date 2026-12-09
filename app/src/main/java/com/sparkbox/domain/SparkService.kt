@@ -36,6 +36,35 @@ class SparkService(
     suspend fun runScheduled(binding: Binding, templates: List<String>, now: Long): List<SendLog> =
         runOnce(binding, templates, now, randomDelay = true)
 
+    /** 只读检查两个账号的登录态，不发消息。 */
+    suspend fun checkLogin(now: Long): List<LoginCheck> {
+        val results = mutableListOf<LoginCheck>()
+        for (account in store.accounts().sortedBy { it.slot }) {
+            val cookies = decryptCookies(account)
+            if (cookies == null || !LoginFlow.hasLoginCookie(cookies)) {
+                store.markAccountChecked(account.id, now, ACCOUNT_STATUS_NEED_LOGIN)
+                results += LoginCheck(account.slot, ChatPageState(false, false, "Cookie 缺失或无效"))
+                continue
+            }
+            val state = try {
+                gateway.clearSession()
+                gateway.injectCookies(cookies)
+                gateway.loadChatPage()
+            } catch (e: Exception) {
+                ChatPageState(false, false, "检查失败：" + (e.message ?: "未知异常"))
+            }
+            store.markAccountChecked(
+                account.id,
+                now,
+                if (state.loggedIn && state.chatReady) ACCOUNT_STATUS_OK else ACCOUNT_STATUS_NEED_LOGIN
+            )
+            results += LoginCheck(account.slot, state)
+        }
+        return results
+    }
+
+    data class LoginCheck(val slot: Int, val state: ChatPageState)
+
     private suspend fun runOnce(
         binding: Binding,
         templates: List<String>,

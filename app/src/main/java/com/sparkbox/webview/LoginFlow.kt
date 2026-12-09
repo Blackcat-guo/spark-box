@@ -34,10 +34,12 @@ object LoginFlow {
             .map { it.trim() }
             .firstOrNull { it.isNotEmpty() && containsLoginHint(it) }
 
-    suspend fun isLoggedIn(browser: BrowserController): Boolean {
-        val ready = browser.eval(CHAT_READY_SCRIPT)?.trim() == "true"
-        return isLoggedIn(ready, browser.cookiesFor(DouyinDomScript.CHAT_URL))
-    }
+    /** 只判断聊天页是否就绪，不要求 Cookie。 */
+    suspend fun isChatReady(browser: BrowserController): Boolean =
+        browser.eval(CHAT_READY_SCRIPT)?.trim() == "true"
+
+    suspend fun isLoggedIn(browser: BrowserController): Boolean =
+        isLoggedIn(isChatReady(browser), browser.cookiesFor(DouyinDomScript.CHAT_URL))
 
     suspend fun detectLoginHint(browser: BrowserController): String? {
         val text = browser.eval("(document.body ? document.body.innerText : '')") ?: return null
