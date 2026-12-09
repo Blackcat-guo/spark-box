@@ -1,0 +1,210 @@
+package com.sparkbox.ui.screens
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.sparkbox.data.Account
+import com.sparkbox.data.Binding
+import com.sparkbox.data.SendLog
+import com.sparkbox.data.SparkDatabase
+import com.sparkbox.domain.ScheduleMath
+import com.sparkbox.domain.SparkService
+import com.sparkbox.webview.WebSessionGateway
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class AccountRow(
+    val slot: Int,
+    val nickname: String,
+    val avatarUrl: String,
+    val status: Int,
+    val lastCheckedAt: Long
+) {
+    val loggedIn: Boolean get() = status == SparkService.ACCOUNT_STATUS_OK
+    val needLogin: Boolean get() = status == SparkService.ACCOUNT_STATUS_NEED_LOGIN
+}
+
+data class HomeState(
+    val accounts: List<AccountRow> = emptyList(),
+    val binding: Binding? = null,
+    val logs: List<SendLog> = emptyList(),
+    val todayLogs: List<SendLog> = emptyList(),
+    val scheduleHour: Int = 9,
+    val nextRunAt: Long = 0,
+    val templates: List<String> = emptyList(),
+    val retryEnabled: Boolean = true,
+    val randomDelayMax: Int = SparkService.DEFAULT_RANDOM_DELAY_SECONDS,
+    val running: Boolean = false,
+    val message: String = ""
+) {
+    fun todayStatus(direction: String): String? =
+        todayLogs.filter { it.direction == direction }.maxByOrNull { it.createdAt }?.status
+}
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val db = SparkDatabase.getInstance(application)
+    private val _state = MutableStateFlow(HomeState())
+    val state: StateFlow<HomeState> = _state.asStateFlow()
+
+    private var gateway: WebSessionGateway? = null
+    private var running = false
+
+    init {
+        viewModelScope.launch {
+            combine(
+                db.accountDao().observeAll(),
+                db.bindingDao().observeActive(),
+                db.sendLogDao().observeRecent(200),
+                db.settingDao().observeAll()
+            ) { accounts, binding, logs, settings ->
+                val current = _state.value
+                val hour = settings.firstOrNull { it.key == KEY_SCHEDULE_HOUR }
+                    ?.value?.toIntOrNull()?.coerceIn(0, 23) ?: 9
+                val retry = settings.firstOrNull { it.key == KEY_RETRY_ENABLED }
+                    ?.value?.toBooleanStrictOrNull() ?: true
+                val delay = settings.firstOrNull { it.key == KEY_RANDOM_DELAY }
+                    ?.value?.toIntOrNull()?.coerceIn(0, 300) ?: SparkService.DEFAULT_RANDOM_DELAY_SECONDS
+                val templates = parseTemplates(settings.firstOrNull { it.key == KEY_TEMPLATES }?.value)
+                val now = System.currentTimeMillis()
+                HomeState(
+                    accounts = accounts.map {
+                        AccountRow(it.slot, it.nickname, it.avatarUrl, it.status, it.lastCheckedAt)
+                    },
+                    binding = binding,
+                    logs = logs,
+                    todayLogs = logs.filter { it.day == dayString(now) },
+                    scheduleHour = hour,
+                    nextRunAt = now + ScheduleMath.nextHourMillis(hour, now),
+                    templates = templates,
+                    retryEnabled = retry,
+                    randomDelayMax = delay,
+                    running = current.running,
+                    message = current.message
+                )
+            }.collect { _state.value = it }
+        }
+    }
+
+    fun nowRun() {
+        if (running) return
+        val binding = _state.value.binding
+        if (binding == null) {
+            setMessage("请先完成双账号登录与会话绑定")
+            return
+        }
+        val gateway = obtainGateway()
+        running = true
+        _state.value = _state.value.copy(running = true, message = "正在续火花…")
+        val templates = _state.value.templates
+        viewModelScope.launch(Dispatchers.Default) {
+            try {
+                val service = SparkService.create(getApplication(), gateway)
+                val result = service.runManual(binding, templates, System.currentTimeMillis())
+                val success = result.count { it.status == "SUCCESS" }
+                val pending = result.count { it.status == "PENDING" }
+                val failed = result.count { it.status == "FAILED" }
+                val needLogin = result.count { it.status == "NEED_LOGIN" }
+                val limit = result.count { it.status == "LIMIT" }
+                setMessage("完成：成功 " + success + "，待确认 " + pending + "，失败 " + failed +
+                    "，需登录 " + needLogin + "，限流 " + limit)
+            } catch (e: Exception) {
+                setMessage("执行失败：" + (e.message ?: e.javaClass.simpleName))
+            } finally {
+                running = false
+                _state.value = _state.value.copy(running = false)
+            }
+        }
+    }
+
+    fun checkLogin() {
+        if (running) return
+        val gateway = obtainGateway()
+        running = true
+        _state.value = _state.value.copy(running = true, message = "正在检查登录…")
+        viewModelScope.launch(Dispatchers.Default) {
+            try {
+                val service = SparkService.create(getApplication(), gateway)
+                val checks = service.checkLogin(System.currentTimeMillis())
+                val text = checks.joinToString("；") { check ->
+                    val name = if (check.slot == 0) "账号 A" else "账号 B"
+                    if (check.state.loggedIn && check.state.chatReady) {
+                        name + " 正常"
+                    } else {
+                        name + " 需登录" + (check.state.loginHint?.let { "（" + it + "）" } ?: "")
+                    }
+                }
+                setMessage(text.ifBlank { "没有可检查的账号" })
+            } catch (e: Exception) {
+                setMessage("检查失败：" + (e.message ?: e.javaClass.simpleName))
+            } finally {
+                running = false
+                _state.value = _state.value.copy(running = false)
+            }
+        }
+    }
+
+    fun note(message: String) = setMessage(message)
+
+    fun setScheduleHour(hour: Int) {
+        viewModelScope.launch {
+            db.settingDao().put(KEY_SCHEDULE_HOUR, hour.coerceIn(0, 23).toString())
+        }
+    }
+
+    fun setRetryEnabled(enabled: Boolean) {
+        viewModelScope.launch { db.settingDao().put(KEY_RETRY_ENABLED, enabled.toString()) }
+    }
+
+    fun setRandomDelayMax(seconds: Int) {
+        viewModelScope.launch {
+            db.settingDao().put(KEY_RANDOM_DELAY, seconds.coerceIn(0, 300).toString())
+        }
+    }
+
+    fun setTemplates(templates: List<String>) {
+        val clean = templates.map { it.trim() }.filter { it.isNotEmpty() }
+        viewModelScope.launch { db.settingDao().put(KEY_TEMPLATES, Json.encodeToString(clean)) }
+    }
+
+    fun saveBinding(binding: Binding) {
+        viewModelScope.launch { db.bindingDao().upsert(binding) }
+    }
+
+    fun saveAccount(account: Account) {
+        viewModelScope.launch { db.accountDao().upsert(account) }
+    }
+
+    private fun obtainGateway(): WebSessionGateway =
+        gateway ?: WebSessionGateway(getApplication<Application>()).also { gateway = it }
+
+    private fun setMessage(message: String) {
+        _state.value = _state.value.copy(message = message)
+    }
+
+    private fun parseTemplates(json: String?): List<String> = try {
+        if (json.isNullOrBlank()) emptyList() else Json.decodeFromString<List<String>>(json)
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    private fun dayString(now: Long): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
+
+    companion object {
+        const val KEY_SCHEDULE_HOUR = "schedule_hour"
+        const val KEY_TEMPLATES = "templates_json"
+        const val KEY_RETRY_ENABLED = "retry_enabled"
+        const val KEY_RANDOM_DELAY = "random_delay_max"
+    }
+}
