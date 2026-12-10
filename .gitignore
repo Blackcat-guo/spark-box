@@ -1,6 +1,7 @@
 /local.properties
 /.idea
 /.gradle
+/.kotlin
 /build
 /app/build
 /.superpowers/
