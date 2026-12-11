@@ -35,6 +35,15 @@ class LoginFlowTest {
     }
 
     @Test
+    fun cookieHeaderPrecheck() {
+        assertTrue(LoginFlow.isLoginCookieHeader("sessionid=abc; ttwid=xyz"))
+        assertTrue(LoginFlow.isLoginCookieHeader("sid_guard=xyz; other=1"))
+        assertFalse(LoginFlow.isLoginCookieHeader("ttwid=xyz; other=1"))
+        assertFalse(LoginFlow.isLoginCookieHeader(""))
+        assertFalse(LoginFlow.isLoginCookieHeader("sessionid=; ttwid=xyz"))
+    }
+
+    @Test
     fun loggedInRequiresBothReadyAndCookie() {
         assertTrue(LoginFlow.isLoggedIn(true, listOf("sessionid" to "abc")))
         assertFalse(LoginFlow.isLoggedIn(false, listOf("sessionid" to "abc")))

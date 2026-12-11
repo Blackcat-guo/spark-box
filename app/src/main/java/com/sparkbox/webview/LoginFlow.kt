@@ -24,6 +24,10 @@ object LoginFlow {
     fun hasLoginCookie(cookies: List<Pair<String, String>>): Boolean =
         cookies.any { (name, value) -> name in LOGIN_COOKIE_NAMES && value.isNotBlank() }
 
+    /** 一段 Cookie 头文本是否含登录态字段，用于 Cookie 导入前的离线预检。 */
+    fun isLoginCookieHeader(header: String): Boolean =
+        hasLoginCookie(CookieCodec.parseCookieHeader(header))
+
     /** 纯判定：聊天页就绪且登录态 Cookie 存在才算已登录。 */
     fun isLoggedIn(chatReady: Boolean, cookies: List<Pair<String, String>>): Boolean =
         chatReady && hasLoginCookie(cookies)
@@ -48,6 +52,17 @@ object LoginFlow {
 
     suspend fun captureCookies(browser: BrowserController): List<Pair<String, String>> =
         browser.cookiesFor(DouyinDomScript.CHAT_URL)
+
+    /**
+     * Cookie 导入校验：清空后注入 Cookie 并打开聊天页，页面就绪且登录态有效才算通过。
+     * 服务端可能下发新 Cookie，因此校验后应由调用方重新 captureCookies。
+     */
+    suspend fun verifyCookies(browser: BrowserController, cookies: List<Pair<String, String>>): Boolean {
+        browser.clearStorage()
+        browser.injectCookies(cookies)
+        val loaded = browser.load(DouyinDomScript.CHAT_URL)
+        return loaded && isLoggedIn(browser)
+    }
 
     suspend fun captureProfile(browser: BrowserController): Profile =
         parseProfile(browser.eval(PROFILE_SCRIPT))

@@ -30,31 +30,24 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.sparkbox.data.Account
-import com.sparkbox.data.SparkDatabase
-import com.sparkbox.domain.SparkService
-import com.sparkbox.security.AccountCipher
-import com.sparkbox.security.KeystoreKeys
 import com.sparkbox.ui.theme.IosColors
 import com.sparkbox.webview.BrowserController
-import com.sparkbox.webview.CookieCodec
 import com.sparkbox.webview.DouyinDomScript
 import com.sparkbox.webview.LoginFlow
-import kotlinx.coroutines.Dispatchers
+import com.sparkbox.webview.LoginMethod
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 
 /**
- * 扫码登录页：WebView 打开抖音网页版，轮询检测登录 Cookie，
- * 点「完成登录」后抓 Cookie + localStorage + 昵称头像，加密入库并清理 WebView。
+ * 网页登录页：WebView 打开抖音网页版，支持扫码 / 手机号验证码 / 账号密码。
+ * 轮询检测登录 Cookie，点「完成登录」后抓 Cookie + localStorage + 昵称头像，
+ * 交给 LoginSaver 加密入库并清理 WebView。
  */
 @Composable
 fun LoginScreen(
     slot: Int,
+    method: LoginMethod = LoginMethod.QR,
     onDone: (String) -> Unit,
     onCancel: () -> Unit
 ) {
@@ -96,6 +89,8 @@ fun LoginScreen(
                 loggedIn = LoginFlow.hasLoginCookie(cookies)
                 status = if (loggedIn) {
                     "已检测到登录，请点下方「完成登录」"
+                } else if (method == LoginMethod.ACCOUNT) {
+                    "请在页面选择「手机号验证码」或「账号密码」登录"
                 } else {
                     "请用抖音 App 扫码登录；若未看到二维码，请点页面右上角「登录」"
                 }
@@ -164,41 +159,14 @@ fun LoginScreen(
                         }
                         val profile = LoginFlow.captureProfile(browser)
                         val storage = browser.saveLocalStorage()
-                        val cookieHeader = CookieCodec.toCookieHeader(cookies)
-                        val nickname = profile.nickname.ifBlank { "账号 " + label }
-                        withContext(Dispatchers.Default) {
-                            val cipher = AccountCipher(
-                                keySupplier = {
-                                    KeystoreKeys.secretKey(SparkService.KEY_ALIAS, allowSlowWork = true)
-                                },
-                                persistent = true
-                            )
-                            val storageCipher = if (storage.isEmpty()) {
-                                null
-                            } else {
-                                cipher.encryptCookie(Json.encodeToString(storage), slot)
-                            }
-                            val now = System.currentTimeMillis()
-                            SparkDatabase.getInstance(context).accountDao().upsert(
-                                Account(
-                                    slot = slot,
-                                    nickname = nickname,
-                                    avatarUrl = profile.avatarUrl,
-                                    cookieCipher = cipher.encryptCookie(cookieHeader, slot),
-                                    storageCipher = storageCipher,
-                                    lastLoginAt = now,
-                                    lastCheckedAt = now,
-                                    status = SparkService.ACCOUNT_STATUS_OK
-                                )
-                            )
-                        }
+                        val account = LoginSaver.save(context, slot, cookies, profile, storage)
                         try {
                             browser.clearStorage()
                         } catch (e: Exception) {
                             // 清理失败不影响已保存的账号
                         }
                         busy = false
-                        onDone(nickname)
+                        onDone(account.nickname)
                     } catch (e: Exception) {
                         busy = false
                         error = "保存失败：" + (e.message ?: e.javaClass.simpleName)

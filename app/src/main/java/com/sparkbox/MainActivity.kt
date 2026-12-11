@@ -39,9 +39,11 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sparkbox.ui.screens.BackupScreen
 import com.sparkbox.ui.screens.BindScreen
+import com.sparkbox.ui.screens.CookieLoginScreen
 import com.sparkbox.ui.screens.DiagnosticScreen
 import com.sparkbox.ui.screens.HomeScreen
 import com.sparkbox.ui.screens.HomeState
+import com.sparkbox.ui.screens.LoginMethodPicker
 import com.sparkbox.ui.screens.LoginScreen
 import com.sparkbox.ui.screens.MainViewModel
 import com.sparkbox.ui.screens.RecordsScreen
@@ -49,6 +51,7 @@ import com.sparkbox.ui.screens.SettingsScreen
 import com.sparkbox.ui.screens.TemplateScreen
 import com.sparkbox.ui.theme.IosColors
 import com.sparkbox.ui.theme.SparkBoxTheme
+import com.sparkbox.webview.LoginMethod
 
 class MainActivity : ComponentActivity() {
 
@@ -75,7 +78,7 @@ class MainActivity : ComponentActivity() {
 
 private sealed class Route {
     data object Main : Route()
-    data class Login(val slot: Int) : Route()
+    data class Login(val slot: Int, val method: LoginMethod = LoginMethod.QR) : Route()
     data object Bind : Route()
     data object Templates : Route()
     data object Backup : Route()
@@ -86,65 +89,90 @@ private sealed class Route {
 private fun AppRoot(vm: MainViewModel) {
     val state by vm.state.collectAsStateWithLifecycle()
     var route by remember { mutableStateOf<Route>(Route.Main) }
+    var pickerSlot by remember { mutableStateOf<Int?>(null) }
     val context = LocalContext.current
 
-    when (val current = route) {
-        is Route.Login -> LoginScreen(
-            slot = current.slot,
-            onDone = { nickname ->
-                vm.note("账号 " + (if (current.slot == 0) "A" else "B") + " 已登录：" + nickname)
-                route = Route.Main
-            },
-            onCancel = { route = Route.Main }
-        )
-
-        Route.Bind -> BindScreen(
-            accountA = state.accounts.firstOrNull { it.slot == 0 },
-            accountB = state.accounts.firstOrNull { it.slot == 1 },
-            onLoad = vm::loadConversationsForSlot,
-            onSave = { binding ->
-                vm.saveBinding(binding)
-                vm.note("绑定已保存")
-                route = Route.Main
-            },
-            onCancel = { route = Route.Main }
-        )
-
-        Route.Templates -> TemplateScreen(
-            initial = state.templates,
-            onSave = { templates ->
-                vm.setTemplates(templates)
-                vm.note("模板已保存")
-                route = Route.Main
-            },
-            onCancel = { route = Route.Main }
-        )
-
-        Route.Backup -> BackupScreen(onBack = { route = Route.Main })
-
-        Route.Diagnostic -> DiagnosticScreen(onBack = { route = Route.Main })
-
-        Route.Main -> MainScaffold(
-            state = state,
-            context = context,
-            onNowRun = vm::nowRun,
-            onCheckLogin = vm::checkLogin,
-            onScheduleHour = vm::setScheduleHour,
-            onRetryEnabled = vm::setRetryEnabled,
-            onRandomDelay = vm::setRandomDelayMax,
-            onLogin = { slot -> route = Route.Login(slot) },
-            onBind = {
-                if (state.accounts.size < 2) {
-                    vm.note("请先登录账号 A 和账号 B")
-                } else {
-                    route = Route.Bind
+    Box(Modifier.fillMaxSize()) {
+        when (val current = route) {
+            is Route.Login -> {
+                val onDone = { nickname: String ->
+                    vm.note("账号 " + (if (current.slot == 0) "A" else "B") + " 已登录：" + nickname)
+                    route = Route.Main
                 }
-            },
-            onTemplates = { route = Route.Templates },
-            onBackup = { route = Route.Backup },
-            onDiagnostics = { route = Route.Diagnostic },
-            onRisk = { vm.note("已确认风险声明") }
-        )
+                if (current.method == LoginMethod.COOKIE) {
+                    CookieLoginScreen(
+                        slot = current.slot,
+                        onDone = onDone,
+                        onCancel = { route = Route.Main }
+                    )
+                } else {
+                    LoginScreen(
+                        slot = current.slot,
+                        method = current.method,
+                        onDone = onDone,
+                        onCancel = { route = Route.Main }
+                    )
+                }
+            }
+
+            Route.Bind -> BindScreen(
+                accountA = state.accounts.firstOrNull { it.slot == 0 },
+                accountB = state.accounts.firstOrNull { it.slot == 1 },
+                onLoad = vm::loadConversationsForSlot,
+                onSave = { binding ->
+                    vm.saveBinding(binding)
+                    vm.note("绑定已保存")
+                    route = Route.Main
+                },
+                onCancel = { route = Route.Main }
+            )
+
+            Route.Templates -> TemplateScreen(
+                initial = state.templates,
+                onSave = { templates ->
+                    vm.setTemplates(templates)
+                    vm.note("模板已保存")
+                    route = Route.Main
+                },
+                onCancel = { route = Route.Main }
+            )
+
+            Route.Backup -> BackupScreen(onBack = { route = Route.Main })
+
+            Route.Diagnostic -> DiagnosticScreen(onBack = { route = Route.Main })
+
+            Route.Main -> MainScaffold(
+                state = state,
+                context = context,
+                onNowRun = vm::nowRun,
+                onCheckLogin = vm::checkLogin,
+                onScheduleHour = vm::setScheduleHour,
+                onRetryEnabled = vm::setRetryEnabled,
+                onRandomDelay = vm::setRandomDelayMax,
+                onLogin = { slot -> pickerSlot = slot },
+                onBind = {
+                    if (state.accounts.size < 2) {
+                        vm.note("请先登录账号 A 和账号 B")
+                    } else {
+                        route = Route.Bind
+                    }
+                },
+                onTemplates = { route = Route.Templates },
+                onBackup = { route = Route.Backup },
+                onDiagnostics = { route = Route.Diagnostic },
+                onRisk = { vm.note("已确认风险声明") }
+            )
+        }
+        pickerSlot?.let { slot ->
+            LoginMethodPicker(
+                slot = slot,
+                onSelect = { method ->
+                    pickerSlot = null
+                    route = Route.Login(slot, method)
+                },
+                onCancel = { pickerSlot = null }
+            )
+        }
     }
 }
 
