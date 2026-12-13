@@ -24,7 +24,7 @@ import com.sparkbox.ui.components.IosListSection
 import com.sparkbox.ui.components.IosRowValue
 import com.sparkbox.ui.components.IosSegmentedControl
 import com.sparkbox.ui.components.IosSwitch
-import com.sparkbox.ui.components.IosTheme
+import com.sparkbox.ui.theme.IosTheme
 import java.util.Locale
 
 /**

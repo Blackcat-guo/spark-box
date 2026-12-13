@@ -272,7 +272,7 @@ class RiskPolicyTest {
         val decision = RiskPolicy.decide(
             now = at(9, 30),
             mode = RiskMode.BALANCED,
-            lastSuccessAt = at(9, 0) - DAY_MS,
+            lastSuccessAt = at(9, 0) - 86_400_000L,
             sentTodayCount = 0,
             retryEnabled = true,
             isRetry = true

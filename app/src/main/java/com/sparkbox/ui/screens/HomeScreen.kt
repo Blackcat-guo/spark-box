@@ -24,7 +24,7 @@ import com.sparkbox.ui.components.IosListIcon
 import com.sparkbox.ui.components.IosListRow
 import com.sparkbox.ui.components.IosListSection
 import com.sparkbox.ui.components.IosTextButton
-import com.sparkbox.ui.components.IosTheme
+import com.sparkbox.ui.theme.IosTheme
 import com.sparkbox.ui.components.StatusPill
 import com.sparkbox.ui.components.StatusTone
 import com.sparkbox.ui.theme.IosColors
