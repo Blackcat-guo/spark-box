@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+      自适应图标的背景层必须是纯色（@color）或 @drawable。
+      这里刻意用纯色兜底：渐变画在前景层里，避免 API 26–34 上
+      部分启动器对渐变背景缩放/裁切不一致的问题。
+      取值为渐变起点色，即使前景未铺满也不会露出突兀的白边。
+    -->
+    <color name="ic_launcher_background">#5E5CE6</color>
+</resources>

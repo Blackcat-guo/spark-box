@@ -1,9 +1,7 @@
 package com.sparkbox.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,23 +9,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.sparkbox.ui.components.IosRow
-import com.sparkbox.ui.components.SectionCard
+import com.sparkbox.ui.components.IosButton
+import com.sparkbox.ui.components.IosListIcon
+import com.sparkbox.ui.components.IosListRow
+import com.sparkbox.ui.components.IosListSection
+import com.sparkbox.ui.components.IosTextButton
+import com.sparkbox.ui.components.IosTheme
 import com.sparkbox.ui.components.StatusPill
 import com.sparkbox.ui.components.StatusTone
 import com.sparkbox.ui.theme.IosColors
@@ -35,6 +32,14 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/**
+ * 首页：iOS 大标题 + 分组列表。
+ *
+ * 信息优先级（从上到下）：今天续没续上 → 两个方向各自的状态 → 下次何时跑 →
+ * 账号与绑定 → 主操作按钮。原来这里是 Material 的 Card 堆叠，
+ * 改成 iOS 的「大标题 + 大留白 + 分组列表」后，一屏能看到的东西更多，
+ * 但视觉噪音更少。
+ */
 @Composable
 fun HomeScreen(
     state: HomeState,
@@ -43,124 +48,156 @@ fun HomeScreen(
     onLogin: (Int) -> Unit,
     onBind: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Spacer(Modifier.height(8.dp))
-        SectionCard {
-            Column(
-                Modifier.fillMaxWidth().padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    todayLabel(state),
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = todayColor(state)
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "A→B " + statusText(state.todayStatus("A2B")) +
-                        "    B→A " + statusText(state.todayStatus("B2A")),
-                    fontSize = 14.sp,
-                    color = Color.Gray
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "下次执行 " + nextRunText(state.nextRunAt),
-                    fontSize = 13.sp,
-                    color = Color.Gray
+    val palette = IosTheme.colors
+    val typography = IosTheme.typography
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+    ) {
+        // ---- 今日状态 ----
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+        ) {
+            Text(
+                todayLabel(state),
+                style = typography.largeTitle.copy(color = todayColor(state))
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "下次执行 " + nextRunText(state.nextRunAt),
+                style = typography.subheadline.copy(color = palette.secondaryLabel)
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // ---- 两个方向 ----
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            DirectionTile("A → B", state.todayStatus("A2B"), Modifier.weight(1f))
+            DirectionTile("B → A", state.todayStatus("B2A"), Modifier.weight(1f))
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        // ---- 账号 ----
+        IosListSection(title = "账号") {
+            for (slot in listOf(0, 1)) {
+                val row = state.accounts.firstOrNull { it.slot == slot }
+                val label = if (slot == 0) "A" else "B"
+                IosListRow(
+                    label = "账号 " + label + if (row?.nickname.isNullOrBlank()) "" else " · " + row!!.nickname,
+                    subtitle = when {
+                        row == null -> "未登录，点击登录"
+                        row.loggedIn -> "已登录 · 会话正常"
+                        row.needLogin -> "需重新登录，点击处理"
+                        else -> "未登录，点击登录"
+                    },
+                    subtitleColor = if (row?.needLogin == true) palette.systemRed else null,
+                    leading = {
+                        IosListIcon(
+                            label,
+                            tint = if (slot == 0) palette.systemBlue else palette.systemPurple
+                        )
+                    },
+                    chevron = true,
+                    onClick = { onLogin(slot) },
+                    trailing = {
+                        StatusPill(
+                            if (row?.loggedIn == true) "在线" else "未登录",
+                            if (row?.loggedIn == true) StatusTone.Success else StatusTone.Warning
+                        )
+                    }
                 )
             }
         }
 
-        SectionCard("账号") {
-            Column {
-                for (slot in listOf(0, 1)) {
-                    val row = state.accounts.firstOrNull { it.slot == slot }
-                    AccountRowView(slot, row, onLogin)
-                    if (slot == 0) HorizontalDivider(color = Color(0xFFE5E5EA))
-                }
-            }
-        }
-
-        SectionCard("绑定关系") {
+        // ---- 绑定 ----
+        IosListSection(
+            title = "绑定关系",
+            footer = if (state.binding == null) "绑定后由 A 与 B 两个会话互相发送，保持火花不断。" else null
+        ) {
             if (state.binding == null) {
-                IosRow("尚未绑定对方会话") {
-                    TextButton(onClick = onBind) { Text("去绑定") }
-                }
+                IosListRow(
+                    label = "尚未绑定对方会话",
+                    leading = { IosListIcon("🔗", tint = palette.systemOrange) },
+                    chevron = true,
+                    showDivider = false,
+                    onClick = onBind
+                )
             } else {
-                IosRow("A → " + state.binding.targetNameA) {
-                    StatusPill("已绑定", StatusTone.Success)
-                }
-                IosRow("B → " + state.binding.targetNameB) {
-                    StatusPill("已绑定", StatusTone.Success)
-                }
+                IosListRow(
+                    label = "A → " + state.binding.targetNameA,
+                    leading = { IosListIcon("A", tint = palette.systemBlue) },
+                    trailing = { StatusPill("已绑定", StatusTone.Success) }
+                )
+                IosListRow(
+                    label = "B → " + state.binding.targetNameB,
+                    leading = { IosListIcon("B", tint = palette.systemPurple) },
+                    showDivider = false,
+                    trailing = { StatusPill("已绑定", StatusTone.Success) }
+                )
             }
         }
 
         if (state.message.isNotBlank()) {
             Text(
                 state.message,
-                modifier = Modifier.padding(16.dp),
-                fontSize = 13.sp,
-                color = Color.Gray
+                Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                style = typography.footnote.copy(color = palette.secondaryLabel)
             )
         }
 
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(24.dp))
 
-        Button(
-            onClick = onNowRun,
-            enabled = !state.running,
-            modifier = Modifier.fillMaxWidth().padding(16.dp).height(50.dp),
-            shape = RoundedCornerShape(14.dp)
-        ) {
-            Text(if (state.running) "正在执行…" else "立即续火花", fontSize = 17.sp)
+        // ---- 主操作 ----
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            IosButton(
+                text = "立即续火花",
+                onClick = onNowRun,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.running,
+                loading = state.running
+            )
+            Spacer(Modifier.height(8.dp))
+            IosTextButton(
+                text = "检查登录状态",
+                onClick = onCheckLogin,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.running
+            )
         }
-        TextButton(
-            onClick = onCheckLogin,
-            enabled = !state.running,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-        ) {
-            Text("检查登录状态")
-        }
+
+        Spacer(Modifier.height(24.dp))
     }
 }
 
+/** 方向状态小卡片：标题 + 状态胶囊，底色跟随状态。 */
 @Composable
-private fun AccountRowView(slot: Int, row: AccountRow?, onLogin: (Int) -> Unit) {
-    val label = if (slot == 0) "A" else "B"
-    Row(
-        Modifier.fillMaxWidth().clickable { onLogin(slot) }.padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically
+private fun DirectionTile(title: String, status: String?, modifier: Modifier = Modifier) {
+    val palette = IosTheme.colors
+    val typography = IosTheme.typography
+    Column(
+        modifier
+            .background(
+                color = palette.secondarySystemGroupedBackground,
+                shape = RoundedCornerShape(16.dp)
+            )
+            .padding(16.dp)
     ) {
-        Box(
-            Modifier.size(44.dp)
-                .background(IosColors.Accent.copy(alpha = 0.12f), RoundedCornerShape(22.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(label, color = IosColors.Accent, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            val nickname = row?.nickname.orEmpty()
-            Text(
-                "账号 " + label + if (nickname.isBlank()) "" else " · " + nickname,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Medium
-            )
-            Text(
-                when {
-                    row?.loggedIn == true -> "已登录"
-                    row?.needLogin == true -> "需重新登录，点击处理"
-                    else -> "未登录，点击登录"
-                },
-                fontSize = 13.sp,
-                color = if (row?.needLogin == true) IosColors.Danger else Color.Gray
-            )
-        }
-        StatusPill(
-            if (row?.loggedIn == true) "在线" else "未登录",
-            if (row?.loggedIn == true) StatusTone.Success else StatusTone.Warning
+        Text(title, style = typography.subheadline.copy(color = palette.secondaryLabel))
+        Spacer(Modifier.height(8.dp))
+        Text(
+            statusText(status),
+            style = typography.title3.copy(color = toneFor(status))
         )
     }
 }
@@ -182,6 +219,13 @@ private fun todayColor(state: HomeState): Color {
         return IosColors.Danger
     }
     return IosColors.Warning
+}
+
+private fun toneFor(status: String?): Color = when (status) {
+    "SUCCESS" -> IosColors.Success
+    "NEED_LOGIN", "LIMIT", "FAILED" -> IosColors.Danger
+    null -> IosColors.Warning
+    else -> IosColors.Warning
 }
 
 private fun statusText(status: String?): String =

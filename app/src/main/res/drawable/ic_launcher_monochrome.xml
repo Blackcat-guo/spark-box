@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  单色层：Android 13+ 主题图标（Material You）使用，系统会统一染色。
+  只保留「星火 + 盒沿」的剪影，因此必须自带不透明填充、不能依赖渐变。
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M54,27 C54.9,37.4 61.6,44.1 72,45 C61.6,45.9 54.9,52.6 54,63 C53.1,52.6 46.4,45.9 36,45 C46.4,44.1 53.1,37.4 54,27 Z" />
+
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M39.5,74.5 h29 a2.5,2.5 0 0 1 0,5 h-29 a2.5,2.5 0 0 1 0,-5 Z" />
+</vector>

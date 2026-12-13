@@ -7,6 +7,7 @@ import com.sparkbox.data.Account
 import com.sparkbox.data.Binding
 import com.sparkbox.data.SendLog
 import com.sparkbox.data.SparkDatabase
+import com.sparkbox.domain.RiskMode
 import com.sparkbox.domain.ScheduleMath
 import com.sparkbox.domain.SparkService
 import com.sparkbox.domain.TemplatePersistence
@@ -49,6 +50,7 @@ data class HomeState(
     val nextRunAt: Long = 0,
     val templates: List<String> = emptyList(),
     val retryEnabled: Boolean = true,
+    val riskMode: RiskMode = RiskMode.CONSERVATIVE,
     val randomDelayMax: Int = SparkService.DEFAULT_RANDOM_DELAY_SECONDS,
     val running: Boolean = false,
     val message: String = ""
@@ -83,6 +85,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ?.value?.toIntOrNull()?.coerceIn(0, 23) ?: 9
                 val retry = settings.firstOrNull { it.key == KEY_RETRY_ENABLED }
                     ?.value?.toBooleanStrictOrNull() ?: true
+                val mode = RiskMode.fromSetting(
+                    settings.firstOrNull { it.key == KEY_RISK_MODE }?.value
+                )
                 val delay = settings.firstOrNull { it.key == KEY_RANDOM_DELAY }
                     ?.value?.toIntOrNull()?.coerceIn(0, 300) ?: SparkService.DEFAULT_RANDOM_DELAY_SECONDS
                 val templates = TemplatePersistence.decode(settings.firstOrNull { it.key == KEY_TEMPLATES }?.value)
@@ -105,6 +110,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     nextRunAt = now + ScheduleMath.nextHourMillis(hour, now),
                     templates = templates,
                     retryEnabled = retry,
+                    riskMode = mode,
                     randomDelayMax = delay,
                     running = current.running,
                     message = current.message
@@ -185,6 +191,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { db.settingDao().put(KEY_RETRY_ENABLED, enabled.toString()) }
     }
 
+    /** 切换风控模式。只写模式本身，不动用户已自定义的窗口/延迟，避免切换时静默覆盖。 */
+    fun setRiskMode(mode: RiskMode) {
+        viewModelScope.launch { db.settingDao().put(KEY_RISK_MODE, mode.settingValue) }
+    }
+
     fun setRandomDelayMax(seconds: Int) {
         viewModelScope.launch {
             db.settingDao().put(KEY_RANDOM_DELAY, seconds.coerceIn(0, 300).toString())
@@ -241,7 +252,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         const val KEY_SCHEDULE_HOUR = "schedule_hour"
         const val KEY_TEMPLATES = "templates_json"
-        const val KEY_RETRY_ENABLED = "retry_enabled"
-        const val KEY_RANDOM_DELAY = "random_delay_max"
+
+        /** 这三个键与 SparkService 共用，直接引用避免两处字面量漂移。 */
+        const val KEY_RETRY_ENABLED = SparkService.KEY_RETRY_ENABLED
+        const val KEY_RANDOM_DELAY = SparkService.KEY_RANDOM_DELAY
+        const val KEY_RISK_MODE = SparkService.KEY_RISK_MODE
     }
 }

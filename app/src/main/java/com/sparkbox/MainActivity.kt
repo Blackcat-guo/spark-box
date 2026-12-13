@@ -149,6 +149,7 @@ private fun AppRoot(vm: MainViewModel) {
                 onScheduleHour = vm::setScheduleHour,
                 onRetryEnabled = vm::setRetryEnabled,
                 onRandomDelay = vm::setRandomDelayMax,
+                onRiskMode = vm::setRiskMode,
                 onLogin = { slot -> pickerSlot = slot },
                 onBind = {
                     if (state.accounts.size < 2) {
@@ -185,6 +186,7 @@ private fun MainScaffold(
     onScheduleHour: (Int) -> Unit,
     onRetryEnabled: (Boolean) -> Unit,
     onRandomDelay: (Int) -> Unit,
+    onRiskMode: (com.sparkbox.domain.RiskMode) -> Unit,
     onLogin: (Int) -> Unit,
     onBind: () -> Unit,
     onTemplates: () -> Unit,
@@ -201,7 +203,7 @@ private fun MainScaffold(
         ) {
             Text("火花盒", fontSize = 28.sp, fontWeight = FontWeight.Bold)
             Box(Modifier.weight(1f))
-            Text("v0.1", fontSize = 13.sp, color = Color.Gray)
+            Text("v0.2", fontSize = 13.sp, color = Color.Gray)
         }
         TabBar(tab) { tab = it }
         when (tab) {
@@ -218,6 +220,7 @@ private fun MainScaffold(
                 onScheduleHour = onScheduleHour,
                 onRetryEnabled = onRetryEnabled,
                 onRandomDelay = onRandomDelay,
+                onRiskMode = onRiskMode,
                 onTemplatesManage = onTemplates,
                 onBackup = onBackup,
                 onDiagnostics = onDiagnostics,

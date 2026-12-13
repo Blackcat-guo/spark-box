@@ -3,7 +3,10 @@ package com.sparkbox.work
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.sparkbox.data.SendLog
 import com.sparkbox.data.SparkDatabase
+import com.sparkbox.domain.RiskMode
+import com.sparkbox.domain.RiskPolicy
 import com.sparkbox.domain.SparkService
 import com.sparkbox.domain.TemplatePersistence
 import com.sparkbox.webview.WebSessionGateway
@@ -30,7 +33,9 @@ class SparkWorker(
         val gateway = withContext(Dispatchers.Main) { WebSessionGateway(applicationContext) }
         return try {
             val service = SparkService.create(applicationContext, gateway)
-            val logs = service.runScheduled(binding, templates, System.currentTimeMillis())
+            val isRetry = inputData.getBoolean(KEY_RETRY, false)
+            val logs = service.runScheduled(binding, templates, System.currentTimeMillis(), isRetry)
+            scheduleRetryIfAllowed(db, isRetry, logs)
             withContext(Dispatchers.Main) {
                 SparkNotifier.summary(applicationContext, logs)
                 logs.firstOrNull { it.status == "NEED_LOGIN" }?.let { log ->
@@ -47,9 +52,32 @@ class SparkWorker(
         }
     }
 
+    /**
+     * 失败后是否排一次补发：必须同时满足「补发总开关开启」「当前模式允许补发」
+     * 「此刻仍在发送时间窗内」，三者缺一不补。补发执行时会再走一遍完整风控。
+     */
+    private suspend fun scheduleRetryIfAllowed(
+        db: SparkDatabase,
+        alreadyRetry: Boolean,
+        logs: List<SendLog>
+    ) {
+        if (alreadyRetry) return
+        if (logs.none { it.status == "FAILED" }) return
+        val mode = RiskMode.fromSetting(db.settingDao().get(SparkService.KEY_RISK_MODE))
+        val retryEnabled = db.settingDao().get(SparkService.KEY_RETRY_ENABLED)
+            ?.toBooleanStrictOrNull() ?: true
+        val params = RiskPolicy.paramsFor(mode)
+        if (!retryEnabled || params.retryLimit <= 0) return
+        if (!RiskPolicy.isWithinWindow(System.currentTimeMillis(), params)) return
+        SparkScheduler.enqueueRetry(applicationContext, RETRY_DELAY_MS)
+    }
+
     companion object {
         const val KEY_RETRY = "retry"
         const val KEY_TEMPLATES = "templates_json"
+
+        /** 失败后等 10 分钟再补发，避开瞬时风控与网络抖动。 */
+        const val RETRY_DELAY_MS = 10 * 60 * 1000L
     }
 }
 

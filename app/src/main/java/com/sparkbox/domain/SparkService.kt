@@ -15,7 +15,11 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 双边发送编排：A→B、B→A 各至多一次，当天成功/待定即阻断，失败按最小间隔决定补发。
+ * 双边发送编排：A→B、B→A 各至多一次。
+ *
+ * 「此刻能不能发」不再是硬编码规则，而是统一交给 [RiskPolicy] 判定：
+ * 时间窗 → 补发闸门 → 当日上限 → 最小间隔 → 抖动延迟。
+ * 当天已成功或回显不明（PENDING）即阻断，保守模式下即使失败也不补发。
  *
  * 调度、通知与 UI 都只调用 runManual / runScheduled，不直接碰 WebView。
  */
@@ -28,13 +32,23 @@ class SparkService(
     private val sleeper: suspend (Long) -> Unit = { delay(it) }
 ) {
 
-    /** 用户手动触发：立即执行，不加随机等待。 */
+    /**
+     * 用户手动触发。用户明确要求「此刻发送」，因此不受时间窗限制；
+     * 但仍受当日上限与最小间隔约束——不能靠连点绕过风控。
+     */
     suspend fun runManual(binding: Binding, templates: List<String>, now: Long): List<SendLog> =
-        runOnce(binding, templates, now, randomDelay = false)
+        runOnce(binding, templates, now, respectWindow = false, isRetry = false)
 
-    /** 定时任务触发：按设置加随机等待，降低风控命中。 */
-    suspend fun runScheduled(binding: Binding, templates: List<String>, now: Long): List<SendLog> =
-        runOnce(binding, templates, now, randomDelay = true)
+    /**
+     * 定时任务触发。受完整风控：时间窗、当日上限、最小间隔；
+     * [isRetry] 为 true 时还要再过补发闸门（总开关 + 模式上限）。
+     */
+    suspend fun runScheduled(
+        binding: Binding,
+        templates: List<String>,
+        now: Long,
+        isRetry: Boolean = false
+    ): List<SendLog> = runOnce(binding, templates, now, respectWindow = true, isRetry = isRetry)
 
     /** 只读检查两个账号的登录态，不发消息。 */
     suspend fun checkLogin(now: Long): List<LoginCheck> {
@@ -69,9 +83,13 @@ class SparkService(
         binding: Binding,
         templates: List<String>,
         now: Long,
-        randomDelay: Boolean
+        respectWindow: Boolean,
+        isRetry: Boolean
     ): List<SendLog> {
         val day = dayString(now)
+        val mode = RiskMode.fromSetting(store.setting(KEY_RISK_MODE))
+        val retryEnabled = store.setting(KEY_RETRY_ENABLED)?.toBooleanStrictOrNull() ?: true
+        val randomSource = java.util.Random(now)
         val accounts = store.accounts().associateBy { it.slot }
         val accountA = accounts[0]
         val accountB = accounts[1]
@@ -100,23 +118,36 @@ class SparkService(
         for (plan in plans) {
             val logs = store.logsForDay(day)
             val directionLogs = logs.filter { it.direction == plan.direction.value && it.status != STATUS_SKIPPED }
-            val latest = directionLogs.maxByOrNull { it.createdAt }
+            val succeeded = directionLogs.filter { it.status == SendStatus.SUCCESS.name }
 
-            val status = SendLedger.latestStatus(logs, day, plan.direction)
-            if (SendLedger.isBlocked(status)) {
+            // PENDING 表示回显不明、无法确认是否已发出：按「名额已占用」处理，当天绝不再发。
+            val hasPendingToday = directionLogs.any {
+                it.status == SendStatus.PENDING.name && it.day == day
+            }
+
+            val decision = if (hasPendingToday) {
+                SendDecision.Skip(SkipReason.DAILY_LIMIT_REACHED)
+            } else {
+                RiskPolicy.decide(
+                    now = now,
+                    mode = mode,
+                    lastSuccessAt = succeeded.maxByOrNull { it.createdAt }?.createdAt,
+                    sentTodayCount = succeeded.count { it.day == day },
+                    retryEnabled = retryEnabled,
+                    isRetry = isRetry,
+                    random = randomSource,
+                    ignoreWindow = !respectWindow
+                )
+            }
+
+            if (decision is SendDecision.Skip) {
                 results += record(
                     day, plan.sender.id, plan.direction, plan.targetName, "",
-                    SendStatus.valueOf(status!!.name), "今日已处理，跳过", now, statusRaw = STATUS_SKIPPED
+                    SendStatus.FAILED, decision.reason.message, now, statusRaw = STATUS_SKIPPED
                 )
                 continue
             }
-            if (!SendLedger.shouldSend(latest, now, MIN_INTERVAL_MS, day)) {
-                results += record(
-                    day, plan.sender.id, plan.direction, plan.targetName, "",
-                    SendStatus.FAILED, "距上次发送不足 4 小时，跳过", now, statusRaw = STATUS_SKIPPED
-                )
-                continue
-            }
+            val allowed = decision as SendDecision.Allow
 
             val cookies = decryptCookies(plan.sender)
             if (cookies == null || !LoginFlow.hasLoginCookie(cookies)) {
@@ -162,13 +193,15 @@ class SparkService(
             }
 
             val message = renderMessage(templates, plan, now)
-            if (randomDelay) {
-                val maxSeconds = randomDelayMaxSeconds()
-                if (maxSeconds > 0) {
-                    val waitMs = (random().coerceIn(0.0, 0.999999) * maxSeconds * 1000L).toLong()
-                    if (waitMs > 0) sleeper(waitMs)
-                }
+            // 抖动延迟由 RiskPolicy 按模式给出（保守 0–5 分钟，平衡 0–30 秒）。
+            // random_delay_max 只作为用户自设的「上限」：可以把抖动收得更小，但放大不了。
+            val userCapSeconds = store.setting(KEY_RANDOM_DELAY)?.toIntOrNull()?.coerceIn(0, 300)
+            val waitMs = if (userCapSeconds == null) {
+                allowed.delayMs
+            } else {
+                allowed.delayMs.coerceAtMost(userCapSeconds * 1000L)
             }
+            if (waitMs > 0L) sleeper(waitMs)
 
             val startedAt = clock()
             val outcome = gateway.sendMessage(target.id, message)
@@ -264,9 +297,6 @@ class SparkService(
         )
     }
 
-    private suspend fun randomDelayMaxSeconds(): Int =
-        store.setting("random_delay_max")?.toIntOrNull()?.coerceIn(0, 300) ?: DEFAULT_RANDOM_DELAY_SECONDS
-
     private suspend fun record(
         day: String,
         accountId: Long,
@@ -299,6 +329,14 @@ class SparkService(
 
     companion object {
         const val KEY_ALIAS = "sparkbox.master"
+
+        /** 风控模式：conservative（默认）/ balanced。 */
+        const val KEY_RISK_MODE = "risk_mode"
+        /** 补发总开关。是否真的补发还要看当前模式的补发上限。 */
+        const val KEY_RETRY_ENABLED = "retry_enabled"
+        /** 用户自设的抖动上限（秒），只收紧不放大。 */
+        const val KEY_RANDOM_DELAY = "random_delay_max"
+
         const val MIN_INTERVAL_MS = 4 * 60 * 60 * 1000L
         const val ACCOUNT_STATUS_OK = 1
         const val ACCOUNT_STATUS_NEED_LOGIN = 2
