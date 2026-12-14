@@ -41,6 +41,7 @@ fun SettingsScreen(
     onRandomDelay: (Int) -> Unit,
     onRiskMode: (RiskMode) -> Unit,
     onTemplatesManage: () -> Unit,
+    onFriends: () -> Unit,
     onBackup: () -> Unit,
     onDiagnostics: () -> Unit,
     onRisk: () -> Unit
@@ -110,6 +111,24 @@ fun SettingsScreen(
                     style = IosTheme.typography.footnote.copy(color = palette.secondaryLabel)
                 )
             }
+        }
+
+        IosListSection(
+            title = "好友续火花",
+            footer = "可以只给一位好友续，也可以 A、B 各配各的。配了好友后按好友发送，\u0027配置了哪些就发哪些\u0027。".replace("\\u0027", "'")
+        ) {
+            IosListRow(
+                label = "已选好友",
+                leading = { IosListIcon("👥", tint = palette.systemPink) },
+                chevron = true,
+                showDivider = false,
+                onClick = onFriends,
+                trailing = {
+                    IosRowValue(
+                        if (state.friends.isEmpty()) "未配置" else state.friends.size.toString() + " 位"
+                    )
+                }
+            )
         }
 
         IosListSection(title = "消息模板") {

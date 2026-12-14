@@ -76,6 +76,37 @@ interface SendLogDao {
     suspend fun clear()
 }
 
+/** 单方面续火花的好友列表。accountId + conversationId 唯一，一个账号可配多名好友。 */
+@Dao
+interface FriendDao {
+    @Query("SELECT * FROM friends ORDER BY accountId ASC, id ASC")
+    fun observeAll(): Flow<List<Friend>>
+
+    @Query("SELECT * FROM friends ORDER BY accountId ASC, id ASC")
+    suspend fun all(): List<Friend>
+
+    @Query("SELECT * FROM friends WHERE accountId = :accountId ORDER BY id ASC")
+    suspend fun byAccount(accountId: Long): List<Friend>
+
+    @Query("SELECT * FROM friends WHERE id = :id LIMIT 1")
+    suspend fun byId(id: Long): Friend?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(friend: Friend): Long
+
+    @Query("UPDATE friends SET enabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean)
+
+    @Query("DELETE FROM friends WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query("DELETE FROM friends WHERE accountId = :accountId")
+    suspend fun clearAccount(accountId: Long)
+
+    @Query("DELETE FROM friends")
+    suspend fun clear()
+}
+
 @Dao
 interface SettingDao {
     @Query("SELECT * FROM settings ORDER BY key ASC")

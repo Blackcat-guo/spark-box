@@ -20,8 +20,8 @@ class Converters {
 }
 
 @Database(
-    entities = [Account::class, Binding::class, SendLog::class, Setting::class],
-    version = 1,
+    entities = [Account::class, Binding::class, SendLog::class, Setting::class, Friend::class],
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -30,6 +30,7 @@ abstract class SparkDatabase : RoomDatabase() {
     abstract fun bindingDao(): BindingDao
     abstract fun sendLogDao(): SendLogDao
     abstract fun settingDao(): SettingDao
+    abstract fun friendDao(): FriendDao
 
     companion object {
         @Volatile
@@ -41,7 +42,46 @@ abstract class SparkDatabase : RoomDatabase() {
                     context.applicationContext,
                     SparkDatabase::class.java,
                     "sparkbox.db"
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_TO_2)
+                    .build()
+                    .also { instance = it }
             }
+
+        /**
+         * v1 → v2：新增 friends 表，并把现有双向 Binding 拆成两条单方向好友：
+         * A 的好友指向 B、B 的好友指向 A，保留原会话 id 与昵称，确保老用户配置不丢。
+         */
+        private val MIGRATION_1_TO_2 = object : androidx.room.migration.Migration(1, 2) {
+            override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS 'friends' (
+                        'id' INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        'accountId' INTEGER NOT NULL,
+                        'conversationId' TEXT NOT NULL,
+                        'name' TEXT NOT NULL,
+                        'avatarUrl' TEXT NOT NULL,
+                        'enabled' INTEGER NOT NULL,
+                        'createdAt' INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS index_friends_accountId_conversationId" +
+                        " ON 'friends' ('accountId', 'conversationId')"
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO friends (accountId, conversationId, name, avatarUrl, enabled, createdAt)
+                    SELECT accountAId, conversationIdA, targetNameA, '', 1, createdAt
+                    FROM bindings WHERE enabled = 1
+                    UNION ALL
+                    SELECT accountBId, conversationIdB, targetNameB, '', 1, createdAt
+                    FROM bindings WHERE enabled = 1
+                    """.trimIndent()
+                )
+            }
+        }
     }
 }

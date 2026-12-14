@@ -44,6 +44,10 @@ data class AccountRow(
 data class HomeState(
     val accounts: List<AccountRow> = emptyList(),
     val binding: Binding? = null,
+    /** 单方面续火花的好友（一个账号可配多名，也可以只配一侧）。 */
+    val friends: List<com.sparkbox.data.Friend> = emptyList(),
+    /** 好友模式总开关。 */
+    val sparkEnabled: Boolean = true,
     val logs: List<SendLog> = emptyList(),
     val todayLogs: List<SendLog> = emptyList(),
     val scheduleHour: Int = 9,
@@ -78,8 +82,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 db.accountDao().observeAll(),
                 db.bindingDao().observeActive(),
                 db.sendLogDao().observeRecent(200),
-                db.settingDao().observeAll()
-            ) { accounts, binding, logs, settings ->
+                db.settingDao().observeAll(),
+                db.friendDao().observeAll()
+            ) { accounts, binding, logs, settings, friends ->
                 val current = _state.value
                 val hour = settings.firstOrNull { it.key == KEY_SCHEDULE_HOUR }
                     ?.value?.toIntOrNull()?.coerceIn(0, 23) ?: 9
@@ -104,6 +109,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         )
                     },
                     binding = binding,
+                    friends = friends,
+                    sparkEnabled = settings.firstOrNull { it.key == KEY_FRIEND_ENABLED }
+                        ?.value?.toBooleanStrictOrNull() ?: true,
                     logs = logs,
                     todayLogs = logs.filter { it.day == dayString(now) },
                     scheduleHour = hour,
@@ -196,6 +204,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { db.settingDao().put(KEY_RISK_MODE, mode.settingValue) }
     }
 
+    fun setSparkEnabled(enabled: Boolean) {
+        viewModelScope.launch { db.settingDao().put(KEY_FRIEND_ENABLED, enabled.toString()) }
+    }
+
     fun setRandomDelayMax(seconds: Int) {
         viewModelScope.launch {
             db.settingDao().put(KEY_RANDOM_DELAY, seconds.coerceIn(0, 300).toString())
@@ -213,6 +225,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveAccount(account: Account) {
         viewModelScope.launch { db.accountDao().upsert(account) }
+    }
+
+    /** 把某账号勾选的好友整体保存：先清空该账号旧配置，再逐条写入。 */
+    fun saveFriends(
+        accountId: Long,
+        conversations: List<DouyinDomScript.Conversation>,
+        now: Long = System.currentTimeMillis()
+    ) {
+        viewModelScope.launch {
+            val dao = db.friendDao()
+            dao.clearAccount(accountId)
+            conversations.forEach { conversation ->
+                dao.upsert(
+                    com.sparkbox.data.Friend(
+                        accountId = accountId,
+                        conversationId = conversation.id,
+                        name = conversation.name,
+                        avatarUrl = conversation.avatar,
+                        enabled = true,
+                        createdAt = now
+                    )
+                )
+            }
+        }
+    }
+
+    fun setFriendEnabled(id: Long, enabled: Boolean) {
+        viewModelScope.launch { db.friendDao().setEnabled(id, enabled) }
+    }
+
+    fun deleteFriend(id: Long) {
+        viewModelScope.launch { db.friendDao().delete(id) }
     }
 
     /** 读取某个账号的会话列表（绑定页用）。WebView 网关必须在主线程创建。 */
@@ -252,6 +296,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         const val KEY_SCHEDULE_HOUR = "schedule_hour"
         const val KEY_TEMPLATES = "templates_json"
+        const val KEY_FRIEND_ENABLED = SparkService.KEY_FRIEND_ENABLED
 
         /** 这三个键与 SparkService 共用，直接引用避免两处字面量漂移。 */
         const val KEY_RETRY_ENABLED = SparkService.KEY_RETRY_ENABLED

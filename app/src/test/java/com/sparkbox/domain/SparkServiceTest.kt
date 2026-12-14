@@ -170,6 +170,11 @@ class SparkServiceTest {
 
         override suspend fun activeBinding(): Binding? = binding
 
+        var friendList: MutableList<com.sparkbox.data.Friend> = mutableListOf()
+        var settings: MutableMap<String, String> = mutableMapOf()
+
+        override suspend fun friends(): List<com.sparkbox.data.Friend> = friendList.toList()
+
         override suspend fun logsForDay(day: String): List<SendLog> =
             logs.filter { it.day == day }
 
@@ -178,7 +183,7 @@ class SparkServiceTest {
             return logs.size.toLong()
         }
 
-        override suspend fun setting(key: String): String? = null
+        override suspend fun setting(key: String): String? = settings[key]
 
         override suspend fun saveAccountLogin(
             accountId: Long,
@@ -203,6 +208,106 @@ class SparkServiceTest {
                 accountList[index] = accountList[index].copy(lastCheckedAt = checkedAt, status = status)
             }
         }
+    }
+
+    // —— 单方面好友模式 ——
+
+    private fun friend(id: Long, accountId: Long, conversationId: String, name: String) =
+        com.sparkbox.data.Friend(
+            id = id,
+            accountId = accountId,
+            conversationId = conversationId,
+            name = name,
+            enabled = true,
+            createdAt = now
+        )
+
+    @Test
+    fun friendModeSendsOnlyToConfiguredFriends() = runTest {
+        val store = store()
+        store.friendList = mutableListOf(friend(1, 1, "c-b", "B 小号"))
+        val gateway = FakeGateway()
+        val binding = store.binding!!
+
+        val result = service(store, gateway).runManual(binding, listOf("早安"), now)
+
+        assertEquals(1, result.size)
+        assertEquals(SparkService.DIR_FRIEND, result[0].direction)
+        assertEquals("c-b", result[0].targetName)
+        assertEquals(SendStatus.SUCCESS.name, result[0].status)
+        assertEquals(listOf("c-b"), gateway.sendCalls.map { it.first })
+    }
+
+    @Test
+    fun friendModeSupportsMultipleFriendsOnSameAccount() = runTest {
+        val store = store()
+        store.friendList = mutableListOf(
+            friend(1, 1, "c-b", "B 小号"),
+            friend(2, 1, "c-c", "C 好友")
+        )
+        val gateway = FakeGateway()
+        gateway.conversations = gateway.conversations + Conversation("c-c", "C 好友", "")
+
+        val result = service(store, gateway).runManual(store.binding!!, listOf("早安"), now)
+
+        assertEquals(2, result.size)
+        assertEquals(setOf("c-b", "c-c"), gateway.sendCalls.map { it.first }.toSet())
+    }
+
+    @Test
+    fun friendModeSkipsDisabledFriends() = runTest {
+        val store = store()
+        store.friendList = mutableListOf(
+            friend(1, 1, "c-b", "B 小号"),
+            friend(2, 1, "c-c", "C 好友").copy(enabled = false)
+        )
+        val gateway = FakeGateway()
+        gateway.conversations = gateway.conversations + Conversation("c-c", "C 好友", "")
+
+        service(store, gateway).runManual(store.binding!!, listOf("早安"), now)
+
+        assertEquals(listOf("c-b"), gateway.sendCalls.map { it.first })
+    }
+
+    @Test
+    fun friendModeRespectsGlobalSwitch() = runTest {
+        val store = store()
+        store.friendList = mutableListOf(friend(1, 1, "c-b", "B 小号"))
+        store.settings[SparkService.KEY_FRIEND_ENABLED] = "false"
+        val gateway = FakeGateway()
+
+        val result = service(store, gateway).runManual(store.binding!!, listOf("早安"), now)
+
+        assertTrue(result.isEmpty())
+        assertTrue(gateway.sendCalls.isEmpty())
+    }
+
+    @Test
+    fun friendModeOnlyOneSideConfiguredStillSends() = runTest {
+        // 只登录、只配置 A 的好友：这正是「单方面续火花」。
+        val store = store()
+        store.friendList = mutableListOf(friend(1, 1, "c-b", "B 小号"))
+        val gateway = FakeGateway()
+
+        val result = service(store, gateway).runManual(store.binding!!, listOf("早安"), now)
+
+        assertEquals(1, result.size)
+        assertEquals("c-b", gateway.sendCalls.single().first)
+    }
+
+    @Test
+    fun friendModeDoesNotDoubleCountSameDay() = runTest {
+        val store = store()
+        store.friendList = mutableListOf(friend(1, 1, "c-b", "B 小号"))
+        val gateway = FakeGateway()
+        val svc = service(store, gateway)
+
+        svc.runManual(store.binding!!, listOf("早安"), now)
+        val second = svc.runManual(store.binding!!, listOf("早安"), now)
+
+        assertEquals(1, gateway.sendCalls.size)
+        assertTrue(second.isNotEmpty())
+        assertEquals(SparkService.STATUS_SKIPPED, second[0].status)
     }
 
     private class FakeGateway : SessionGateway {

@@ -79,3 +79,24 @@ data class Setting(
     @PrimaryKey val key: String,
     val value: String
 )
+
+/**
+ * 单方面续火花的目标好友：某个账号要每天给哪位好友发一条。
+ *
+ * 与 [Binding] 的区别：Binding 固定 A↔B 双向一条，Friend 是「某账号 → 某好友」，
+ * 因此天然支持单方面（只配 A 的好友、不配 B 的）与多好友（一个账号配多位）。
+ * enabled=false 表示暂时跳过这位好友，不动其它配置。
+ */
+@Entity(
+    tableName = "friends",
+    indices = [Index(value = ["accountId", "conversationId"], unique = true)]
+)
+data class Friend(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val accountId: Long,
+    val conversationId: String,
+    val name: String,
+    val avatarUrl: String = "",
+    val enabled: Boolean = true,
+    val createdAt: Long = 0
+)

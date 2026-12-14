@@ -21,6 +21,11 @@ import java.util.Locale
  * 时间窗 → 补发闸门 → 当日上限 → 最小间隔 → 抖动延迟。
  * 当天已成功或回显不明（PENDING）即阻断，保守模式下即使失败也不补发。
  *
+ * 两种目标来源：
+ * 1. 双向 [Binding]（A↔B 各一条），老用户沿用的路径；
+ * 2. 单方面好友（friends 表）：某账号 → 某好友，一个账号可配多名好友，也可以只配 A 不配 B。
+ *    好友模式的台账用 direction = [DIR_FRIEND] + accountId + conversationId 区分，不会互相占名额。
+ *
  * 调度、通知与 UI 都只调用 runManual / runScheduled，不直接碰 WebView。
  */
 class SparkService(
@@ -91,6 +96,23 @@ class SparkService(
         val retryEnabled = store.setting(KEY_RETRY_ENABLED)?.toBooleanStrictOrNull() ?: true
         val randomSource = java.util.Random(now)
         val accounts = store.accounts().associateBy { it.slot }
+
+        // 单方面好友优先：只要配了至少一位启用中的好友，就走好友模式。
+        val friendTargets = store.friends().filter { it.enabled }
+        if (friendTargets.isNotEmpty()) {
+            return runFriendTargets(
+                targets = friendTargets,
+                accounts = accounts,
+                templates = templates,
+                now = now,
+                respectWindow = respectWindow,
+                isRetry = isRetry,
+                mode = mode,
+                retryEnabled = retryEnabled,
+                day = day
+            )
+        }
+
         val accountA = accounts[0]
         val accountB = accounts[1]
         val results = mutableListOf<SendLog>()
@@ -225,6 +247,193 @@ class SparkService(
         return results
     }
 
+    /**
+     * 单方面好友模式：给每一位好友发一条。
+     *
+     * 与双向模式的两点不同：
+     * 1. 台账按「账号 + 会话」计数，所以同一账号给不同好友各发一条互不影响；
+     * 2. 开关名为 spark_enabled：总开关打开时才每天续，关掉就等于「只保留配置、不再发送」。
+     */
+    private suspend fun runFriendTargets(
+        targets: List<com.sparkbox.data.Friend>,
+        accounts: Map<Int, Account>,
+        templates: List<String>,
+        now: Long,
+        respectWindow: Boolean,
+        isRetry: Boolean,
+        mode: RiskMode,
+        retryEnabled: Boolean,
+        day: String
+    ): List<SendLog> {
+        val results = mutableListOf<SendLog>()
+        if (store.setting(KEY_FRIEND_ENABLED) == "false") {
+            return results
+        }
+        val randomSource = java.util.Random(now)
+
+        for (friend in targets.sortedWith(compareBy({ it.accountId }, { it.id }))) {
+            val sender = accounts.values.firstOrNull { it.id == friend.accountId } ?: continue
+            val logs = store.logsForDay(day).filter {
+                it.direction == DIR_FRIEND &&
+                    it.accountId == sender.id &&
+                    it.targetName == friend.conversationId
+            }
+            val succeeded = logs.filter { it.status == SendStatus.SUCCESS.name }
+            val hasPendingToday = logs.any { it.status == SendStatus.PENDING.name }
+
+            val decision = if (hasPendingToday) {
+                SendDecision.Skip(SkipReason.DAILY_LIMIT_REACHED)
+            } else {
+                RiskPolicy.decide(
+                    now = now,
+                    mode = mode,
+                    lastSuccessAt = succeeded.maxByOrNull { it.createdAt }?.createdAt,
+                    sentTodayCount = succeeded.size,
+                    retryEnabled = retryEnabled,
+                    isRetry = isRetry,
+                    random = randomSource,
+                    ignoreWindow = !respectWindow
+                )
+            }
+
+            if (decision is SendDecision.Skip) {
+                results += record(
+                    day, sender.id, Direction.A2B, friend.conversationId, "",
+                    SendStatus.FAILED, decision.reason.message, now, statusRaw = STATUS_SKIPPED
+                )
+                continue
+            }
+            val allowed = decision as SendDecision.Allow
+
+            val cookies = decryptCookies(sender)
+            if (cookies == null || !LoginFlow.hasLoginCookie(cookies)) {
+                results += record(
+                    day, sender.id, Direction.A2B, friend.conversationId, "",
+                    SendStatus.NEED_LOGIN, "账号 Cookie 缺失或无效", now
+                )
+                store.markAccountChecked(sender.id, now, ACCOUNT_STATUS_NEED_LOGIN)
+                break
+            }
+
+            gateway.clearSession()
+            gateway.injectCookies(cookies)
+            val page = gateway.loadChatPage()
+            if (!page.loggedIn || !page.chatReady) {
+                results += record(
+                    day, sender.id, Direction.A2B, friend.conversationId, "",
+                    SendStatus.NEED_LOGIN, page.loginHint ?: "聊天页未就绪，需重新登录", now
+                )
+                store.markAccountChecked(sender.id, now, ACCOUNT_STATUS_NEED_LOGIN)
+                break
+            }
+
+            val conversations = gateway.listConversations()
+            val target = resolveConversation(conversations, friend.conversationId, friend.name)
+            if (target == null) {
+                results += record(
+                    day, sender.id, Direction.A2B, friend.conversationId, "",
+                    SendStatus.FAILED, "会话未找到或标题不唯一", now
+                )
+                continue
+            }
+
+            val selected = gateway.selectConversation(target.id)
+            if (!selectionMatches(selected, target)) {
+                results += record(
+                    day, sender.id, Direction.A2B, friend.conversationId, "",
+                    SendStatus.FAILED,
+                    "会话身份校验失败：期望 id=" + target.id + "，实际 id=" + selected.matchedId.orEmpty(),
+                    now
+                )
+                continue
+            }
+
+            val message = renderFriendMessage(templates, friend, now)
+            val userCapSeconds = store.setting(KEY_RANDOM_DELAY)?.toIntOrNull()?.coerceIn(0, 300)
+            val waitMs = if (userCapSeconds == null) {
+                allowed.delayMs
+            } else {
+                allowed.delayMs.coerceAtMost(userCapSeconds * 1000L)
+            }
+            if (waitMs > 0L) sleeper(waitMs)
+
+            val startedAt = clock()
+            val outcome = gateway.sendMessage(target.id, message)
+            val duration = (clock() - startedAt).coerceAtLeast(0L)
+            results += recordFriend(
+                day, sender.id, friend, target.name, message, outcome, now, duration
+            )
+
+            if (outcome.status == SendStatus.SUCCESS) {
+                store.markAccountChecked(sender.id, now, ACCOUNT_STATUS_OK)
+                saveRotatedCookies(sender, now)
+            }
+            if (outcome.status == SendStatus.NEED_LOGIN || outcome.status == SendStatus.LIMIT) {
+                if (outcome.status == SendStatus.NEED_LOGIN) {
+                    store.markAccountChecked(sender.id, now, ACCOUNT_STATUS_NEED_LOGIN)
+                }
+                break
+            }
+        }
+        return results
+    }
+
+    /** 好友模式的台账写入：direction 固定为 [DIR_FRIEND]，targetName 存会话 id 用于去重。 */
+    private suspend fun recordFriend(
+        day: String,
+        accountId: Long,
+        friend: com.sparkbox.data.Friend,
+        displayName: String,
+        message: String,
+        outcome: SendOutcome,
+        now: Long,
+        durationMs: Long
+    ): SendLog {
+        val log = SendLog(
+            day = day,
+            accountId = accountId,
+            direction = DIR_FRIEND,
+            targetName = friend.conversationId,
+            message = message,
+            status = outcome.status.name,
+            evidence = if (displayName.isNotBlank() && displayName != friend.conversationId) {
+                "to:" + displayName + " " + outcome.evidence
+            } else {
+                outcome.evidence
+            },
+            durationMs = durationMs,
+            createdAt = now
+        )
+        store.insertLog(log)
+        return log
+    }
+
+    private fun renderFriendMessage(
+        templates: List<String>,
+        friend: com.sparkbox.data.Friend,
+        now: Long
+    ): String {
+        val list = templates.ifEmpty { DEFAULT_TEMPLATES }
+        val template = TemplateEngine.pickRandom(list, random)
+        val calendar = java.util.Calendar.getInstance().apply { timeInMillis = now }
+        val date = SimpleDateFormat("M月d日", Locale.CHINA).format(Date(now))
+        val time = String.format(
+            Locale.CHINA,
+            "%02d:%02d",
+            calendar.get(java.util.Calendar.HOUR_OF_DAY),
+            calendar.get(java.util.Calendar.MINUTE)
+        )
+        return TemplateEngine.render(
+            template,
+            mapOf(
+                "date" to date,
+                "days" to "0",
+                "nickname" to friend.name,
+                "time" to time
+            )
+        )
+    }
+
     private data class DirectionPlan(
         val direction: Direction,
         val sender: Account,
@@ -341,6 +550,11 @@ class SparkService(
         const val ACCOUNT_STATUS_OK = 1
         const val ACCOUNT_STATUS_NEED_LOGIN = 2
         const val STATUS_SKIPPED = "SKIPPED"
+
+        /** 好友模式的台账标识（direction 列）。 */
+        const val DIR_FRIEND = "FRIEND"
+        /** 好友模式总开关：false 时只保留配置不发送。 */
+        const val KEY_FRIEND_ENABLED = "spark_enabled"
         const val DEFAULT_RANDOM_DELAY_SECONDS = 30
         private const val DAY_MS = 24 * 60 * 60 * 1000L
         val DEFAULT_TEMPLATES = listOf(

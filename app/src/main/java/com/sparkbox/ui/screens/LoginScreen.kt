@@ -79,7 +79,9 @@ fun LoginScreen(
             // 清空失败不阻断登录
         }
         try {
-            browser.load("https://www.douyin.com/")
+            // 直接进聊天页：未登录时抖音会在这里给二维码，登录后就是会话列表，
+            // 省掉一次「首页 → 点登录 → 找二维码」的跳转。
+            browser.load(DouyinDomScript.CHAT_URL)
         } catch (e: Exception) {
             status = "页面加载失败，请检查网络"
         }

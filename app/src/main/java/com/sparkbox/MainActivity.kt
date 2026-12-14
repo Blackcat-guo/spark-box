@@ -41,6 +41,7 @@ import com.sparkbox.ui.screens.BackupScreen
 import com.sparkbox.ui.screens.BindScreen
 import com.sparkbox.ui.screens.CookieLoginScreen
 import com.sparkbox.ui.screens.DiagnosticScreen
+import com.sparkbox.ui.screens.FriendScreen
 import com.sparkbox.ui.screens.HomeScreen
 import com.sparkbox.ui.screens.HomeState
 import com.sparkbox.ui.screens.LoginMethodPicker
@@ -80,6 +81,7 @@ private sealed class Route {
     data object Main : Route()
     data class Login(val slot: Int, val method: LoginMethod = LoginMethod.QR) : Route()
     data object Bind : Route()
+    data object Friends : Route()
     data object Templates : Route()
     data object Backup : Route()
     data object Diagnostic : Route()
@@ -114,6 +116,22 @@ private fun AppRoot(vm: MainViewModel) {
                     )
                 }
             }
+
+            Route.Friends -> FriendScreen(
+                state = state,
+                onLoad = vm::loadConversationsForSlot,
+                onSave = { accountId, conversations ->
+                    vm.saveFriends(accountId, conversations)
+                    vm.note("已保存 " + conversations.size + " 位好友")
+                },
+                onToggle = vm::setFriendEnabled,
+                onDelete = {
+                    vm.deleteFriend(it)
+                    vm.note("已删除该好友")
+                },
+                onSparkEnabled = vm::setSparkEnabled,
+                onBack = { route = Route.Main }
+            )
 
             Route.Bind -> BindScreen(
                 accountA = state.accounts.firstOrNull { it.slot == 0 },
@@ -161,6 +179,7 @@ private fun AppRoot(vm: MainViewModel) {
                 onTemplates = { route = Route.Templates },
                 onBackup = { route = Route.Backup },
                 onDiagnostics = { route = Route.Diagnostic },
+                onFriends = { route = Route.Friends },
                 onRisk = { vm.note("已确认风险声明") }
             )
         }
@@ -192,6 +211,7 @@ private fun MainScaffold(
     onTemplates: () -> Unit,
     onBackup: () -> Unit,
     onDiagnostics: () -> Unit,
+    onFriends: () -> Unit,
     onRisk: () -> Unit
 ) {
     var tab by remember { mutableStateOf(0) }
@@ -222,6 +242,7 @@ private fun MainScaffold(
                 onRandomDelay = onRandomDelay,
                 onRiskMode = onRiskMode,
                 onTemplatesManage = onTemplates,
+                onFriends = onFriends,
                 onBackup = onBackup,
                 onDiagnostics = onDiagnostics,
                 onRisk = onRisk

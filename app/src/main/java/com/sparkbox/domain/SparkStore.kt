@@ -3,6 +3,7 @@ package com.sparkbox.domain
 import android.content.Context
 import com.sparkbox.data.Account
 import com.sparkbox.data.Binding
+import com.sparkbox.data.Friend
 import com.sparkbox.data.SendLog
 import com.sparkbox.data.SparkDatabase
 
@@ -13,6 +14,10 @@ import com.sparkbox.data.SparkDatabase
 interface SparkStore {
     suspend fun accounts(): List<Account>
     suspend fun activeBinding(): Binding?
+
+    /** 全部单方面好友目标（含已禁用的），发送时再按 enabled 过滤。 */
+    suspend fun friends(): List<Friend>
+
     suspend fun logsForDay(day: String): List<SendLog>
     suspend fun insertLog(log: SendLog): Long
     suspend fun setting(key: String): String?
@@ -33,6 +38,8 @@ class AndroidSparkStore(context: Context) : SparkStore {
     override suspend fun accounts(): List<Account> = db.accountDao().all()
 
     override suspend fun activeBinding(): Binding? = db.bindingDao().active()
+
+    override suspend fun friends(): List<Friend> = db.friendDao().all()
 
     override suspend fun logsForDay(day: String): List<SendLog> = db.sendLogDao().byDay(day)
 
