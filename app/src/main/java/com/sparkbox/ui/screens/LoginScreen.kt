@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,6 +64,7 @@ fun LoginScreen(
     var reloadTick by remember { mutableStateOf(0) }
     var pageTitle by remember { mutableStateOf("") }
     var panelIsolated by remember { mutableStateOf(false) }
+    var lastIsolated by remember { mutableStateOf("") }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -98,18 +100,33 @@ fun LoginScreen(
                     if (browser.eval(LOGIN_BUTTON_JS)?.trim() == "clicked") triedLoginClick = true
                 }
                 if (triedLoginClick && !loggedIn) {
-                    // 弹窗出现后把它单独留出来：扫码只留二维码 / 账号只留输入框，其余整页隐藏
-                    val r = browser.eval(loginPanelScript(method))?.trim()
-                    if (r == "found") panelIsolated = true
+                    // 弹窗出现后把它单独留出来：扫码只留二维码 / 账号只留输入框，其余整页隐藏。
+                    // 返回的 isol[bar] 会告诉我们到底隔离到了什么，用于判断「该显示的没显示出来」。
+                    val r = browser.eval(loginPanelScript(method))?.trim().orEmpty()
+                    if (r.startsWith(ISOLATED_PREFIX)) {
+                        panelIsolated = true
+                        lastIsolated = r.removePrefix(ISOLATED_PREFIX).substringBefore('|')
+                    }
                 }
                 pageTitle = browser.eval("document.title") ?: ""
                 status = if (loggedIn) {
                     "已检测到登录，请点下方「完成登录」"
                 } else if (panelIsolated) {
-                    if (method == LoginMethod.ACCOUNT) {
-                        "输入手机号与验证码，勾选同意后点「登录」"
+                    val wantAccount = method == LoginMethod.ACCOUNT
+                    val gotOk = if (wantAccount) {
+                        lastIsolated == ISOLATED_ACCOUNT || lastIsolated == ISOLATED_PASSWORD
                     } else {
-                        "请用抖音 App 扫码登录"
+                        lastIsolated == ISOLATED_QRCODE
+                    }
+                    when {
+                        !gotOk && wantAccount ->
+                            "抖音的账号登录面板没加载出来，点「重新加载页面」再试"
+                        !gotOk ->
+                            "二维码还没加载出来，稍等几秒；一直不出来就点「重新加载页面」"
+                        wantAccount && lastIsolated == ISOLATED_PASSWORD ->
+                            "输入手机号与密码，点「登录」"
+                        wantAccount -> "输入手机号与验证码，勾选同意后点「登录」"
+                        else -> "请用抖音 App 扫码登录"
                     }
                 } else if (method == LoginMethod.ACCOUNT) {
                     "正在打开账号登录框…"
@@ -159,7 +176,9 @@ fun LoginScreen(
         }
         AndroidView(
             factory = { browser.webView },
-            modifier = Modifier.weight(1f).fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 280.dp, max = if (method == LoginMethod.ACCOUNT) 620.dp else 460.dp)
         )
         TextButton(
             onClick = { reloadTick++ },
@@ -237,21 +256,19 @@ return 'none';}catch(e){return 'err';}})()"""
  * 验证码内容 #douyin_login_comp_mobile_code_login_content。
  */
 private fun loginPanelScript(mode: LoginMethod): String {
-    val keepId = if (mode == LoginMethod.ACCOUNT) {
-        "douyin_login_comp_mobile_code_login_content"
-    } else {
-        "douyin_login_comp_scan_code_qrcode"
-    }
-    val clickTab = if (mode == LoginMethod.ACCOUNT) {
-        "var tab=document.getElementById('douyin_login_comp_mobile_title'); if(tab) tab.click();"
-    } else {
-        "var tab=document.getElementById('douyin_login_comp_scan_title'); if(tab) tab.click();"
-    }
-    return """(function(){try{
+    // 账号模式：先切到抖音的「验证码登录」，再看有没有「密码登录」页签，有就切过去。
+    // 扫码模式：切到「扫码登录」，只留二维码容器。
+    val body = if (mode == LoginMethod.ACCOUNT) ACCOUNT_PANEL_JS else SCAN_PANEL_JS
+    return PANEL_PREFIX + body + PANEL_SUFFIX
+}
+
+private const val PANEL_PREFIX = """(function(){try{
 var panel=document.getElementById('login-panel-new')||document.querySelector('[id^="login-full-panel"]');
 if(!panel) return 'none';
-$clickTab
-var keep=document.getElementById('$keepId');
+var keep=null, selected='qrcode';
+"""
+
+private const val PANEL_SUFFIX = """
 if(!keep) return 'none';
 var root=panel; while(root.parentElement&&root.parentElement!==document.body) root=root.parentElement;
 for(var i=0;i<document.body.children.length;i++){var c=document.body.children[i]; if(c!==root&&!c.contains(panel)) c.style.display='none';}
@@ -261,5 +278,40 @@ while(p&&p!==panel){var par=p.parentElement; if(!par) break;
   for(var j=0;j<par.children.length;j++){var sib=par.children[j]; if(sib!==p) sib.style.display='none';}
   p=par;}
 var help=document.getElementById('douyin_login_comp_scan_help_button'); if(help) help.style.display='none';
-return 'found';}catch(e){return 'err:'+e;}})()"""
+return 'isolated:'+selected+'|ok';
+}catch(e){return 'err:'+e;}})()"""
+
+/** 扫码：只留二维码容器。 */
+private const val SCAN_PANEL_JS = """
+var scanTab=document.getElementById('douyin_login_comp_scan_title'); if(scanTab) scanTab.click();
+keep=document.getElementById('douyin_login_comp_scan_code_qrcode');
+"""
+
+/** 账号：优先切到密码登录（跨轮询等 React 渲染），切不过去就停在验证码登录；只留对应的输入区。 */
+private const val ACCOUNT_PANEL_JS = """
+var pw=document.getElementById('douyin_login_comp_account_pwd_login_content');
+var code=document.getElementById('douyin_login_comp_mobile_code_login_content');
+if(pw){ keep=pw; selected='password'; }
+else if(code){
+  if(!window.__sparkboxPwTried){
+    window.__sparkboxPwTried=true;
+    var pwTab=null;
+    var els=document.querySelectorAll('span,div,a,button');
+    for(var i=0;i<els.length;i++){
+      if(els[i].children.length===0 && (els[i].textContent||'').trim()==='密码登录'){ pwTab=els[i]; break; }
+    }
+    if(pwTab){ try{pwTab.click();}catch(e){} }
+    return 'pending';
+  }
+  keep=code; selected='account';
+} else {
+  var acctTab=document.getElementById('douyin_login_comp_mobile_title'); if(acctTab) acctTab.click();
+  return 'pending';
 }
+"""
+
+/** 隔离脚本返回值的固定前缀（isolated:<account|password|qrcode>|ok）。 */
+private const val ISOLATED_PREFIX = "isolated:"
+private const val ISOLATED_ACCOUNT = "account"
+private const val ISOLATED_PASSWORD = "password"
+private const val ISOLATED_QRCODE = "qrcode"

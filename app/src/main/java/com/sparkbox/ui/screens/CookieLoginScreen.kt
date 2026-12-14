@@ -49,7 +49,8 @@ import kotlinx.coroutines.withContext
 fun CookieLoginScreen(
     slot: Int,
     onDone: (String) -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    onWebLogin: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val browser = remember { BrowserController(context) }
@@ -150,6 +151,21 @@ fun CookieLoginScreen(
                 "在已登录抖音的浏览器开发者工具里复制 Cookie，或从其他设备导出后粘贴到这里。Cookie 只保存在本机加密数据库，不会上传。",
                 fontSize = 12.sp,
                 color = Color.Gray
+            )
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = onWebLogin,
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("不想手动复制？网页登录后自动获取 Cookie", fontSize = 14.sp)
+            }
+            Text(
+                "会打开扫码/账号登录页，登录成功后自动拿到 Cookie 并保存，无需自己复制。",
+                fontSize = 11.sp,
+                color = Color.Gray,
+                modifier = Modifier.padding(top = 4.dp)
             )
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(

@@ -105,7 +105,8 @@ private fun AppRoot(vm: MainViewModel) {
                     CookieLoginScreen(
                         slot = current.slot,
                         onDone = onDone,
-                        onCancel = { route = Route.Main }
+                        onCancel = { route = Route.Main },
+                        onWebLogin = { route = Route.Login(current.slot, LoginMethod.QR) }
                     )
                 } else {
                     LoginScreen(
