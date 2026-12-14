@@ -62,6 +62,7 @@ fun LoginScreen(
     var error by remember { mutableStateOf("") }
     var reloadTick by remember { mutableStateOf(0) }
     var pageTitle by remember { mutableStateOf("") }
+    var panelIsolated by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -93,15 +94,27 @@ fun LoginScreen(
                 loggedIn = LoginFlow.hasLoginCookie(cookies)
                 if (!triedLoginClick && !loggedIn) {
                     // 未登录时首页不会自动弹登录框，帮用户点一下「登录」按钮
+                    // （按钮文字在 <button><span><p>登录</p></span></button> 里，不能只看叶子节点）
                     if (browser.eval(LOGIN_BUTTON_JS)?.trim() == "clicked") triedLoginClick = true
+                }
+                if (triedLoginClick && !loggedIn) {
+                    // 弹窗出现后把它单独留出来：扫码只留二维码 / 账号只留输入框，其余整页隐藏
+                    val r = browser.eval(loginPanelScript(method))?.trim()
+                    if (r == "found") panelIsolated = true
                 }
                 pageTitle = browser.eval("document.title") ?: ""
                 status = if (loggedIn) {
                     "已检测到登录，请点下方「完成登录」"
+                } else if (panelIsolated) {
+                    if (method == LoginMethod.ACCOUNT) {
+                        "输入手机号与验证码，勾选同意后点「登录」"
+                    } else {
+                        "请用抖音 App 扫码登录"
+                    }
                 } else if (method == LoginMethod.ACCOUNT) {
-                    "请在页面选择「手机号验证码」或「账号密码」登录"
+                    "正在打开账号登录框…"
                 } else {
-                    "请用抖音 App 扫码登录；若未看到二维码，请点页面右上角「登录」"
+                    "正在打开扫码登录框…"
                 }
             } catch (e: Exception) {
                 status = "等待页面加载…"
@@ -208,7 +221,45 @@ fun LoginScreen(
  * 只点文字恰好是「登录」的最内层元素，点不到就返回 none 下次再试。
  */
 private const val LOGIN_BUTTON_JS = """(function(){try{
-var all=document.querySelectorAll('button,a,span,div');
-for(var i=0;i<all.length;i++){var e=all[i];
+var b=document.querySelectorAll('button');
+for(var i=0;i<b.length;i++){if((b[i].textContent||'').trim()==='登录'){b[i].click();return 'clicked';}}
+var a=document.querySelectorAll('a,span,div,p');
+for(var j=0;j<a.length;j++){var e=a[j];
 if(e.children.length===0&&(e.textContent||'').trim()==='登录'){e.click();return 'clicked';}}
 return 'none';}catch(e){return 'err';}})()"""
+
+/**
+ * 登录弹窗出现后的「裁剪」脚本：
+ *  - 扫码：只留 #douyin_login_comp_scan_code_qrcode（二维码容器），其余全隐藏；
+ *  - 账号：点「验证码登录」页签，只留 #douyin_login_comp_mobile_code_login_content（手机号+验证码输入框）。
+ * 抖音 2026-12 的登录弹窗：容器 #login-panel-new，扫码页签 #douyin_login_comp_scan_title，
+ * 验证码页签 #douyin_login_comp_mobile_title，扫码内容 #douyin_login_comp_scan_code_login_content，
+ * 验证码内容 #douyin_login_comp_mobile_code_login_content。
+ */
+private fun loginPanelScript(mode: LoginMethod): String {
+    val keepId = if (mode == LoginMethod.ACCOUNT) {
+        "douyin_login_comp_mobile_code_login_content"
+    } else {
+        "douyin_login_comp_scan_code_qrcode"
+    }
+    val clickTab = if (mode == LoginMethod.ACCOUNT) {
+        "var tab=document.getElementById('douyin_login_comp_mobile_title'); if(tab) tab.click();"
+    } else {
+        "var tab=document.getElementById('douyin_login_comp_scan_title'); if(tab) tab.click();"
+    }
+    return """(function(){try{
+var panel=document.getElementById('login-panel-new')||document.querySelector('[id^="login-full-panel"]');
+if(!panel) return 'none';
+$clickTab
+var keep=document.getElementById('$keepId');
+if(!keep) return 'none';
+var root=panel; while(root.parentElement&&root.parentElement!==document.body) root=root.parentElement;
+for(var i=0;i<document.body.children.length;i++){var c=document.body.children[i]; if(c!==root&&!c.contains(panel)) c.style.display='none';}
+document.documentElement.style.background='#fff'; document.body.style.background='#fff';
+var p=keep;
+while(p&&p!==panel){var par=p.parentElement; if(!par) break;
+  for(var j=0;j<par.children.length;j++){var sib=par.children[j]; if(sib!==p) sib.style.display='none';}
+  p=par;}
+var help=document.getElementById('douyin_login_comp_scan_help_button'); if(help) help.style.display='none';
+return 'found';}catch(e){return 'err:'+e;}})()"""
+}

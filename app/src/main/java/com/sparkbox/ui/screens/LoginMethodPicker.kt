@@ -28,6 +28,7 @@ import com.sparkbox.webview.LoginMethod
 @Composable
 fun LoginMethodPicker(
     slot: Int,
+    preferred: LoginMethod? = null,
     onSelect: (LoginMethod) -> Unit,
     onCancel: () -> Unit
 ) {
@@ -46,14 +47,15 @@ fun LoginMethodPicker(
             Text("选择登录方式", fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text("账号 " + label, fontSize = 13.sp, color = Color.Gray)
             Spacer(Modifier.height(8.dp))
-            LoginMethod.values().forEach { method ->
+            (listOfNotNull(preferred) + LoginMethod.values().filter { it != preferred })
+                .forEach { method ->
                 Row(
                     Modifier.fillMaxWidth().clickable { onSelect(method) }
                         .padding(vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(method.label, fontSize = 16.sp)
+                        Text(method.label + if (method == preferred) "  · 上次使用" else "", fontSize = 16.sp)
                         Text(method.detail, fontSize = 12.sp, color = Color.Gray)
                     }
                     Text("›", fontSize = 22.sp, color = Color.Gray)

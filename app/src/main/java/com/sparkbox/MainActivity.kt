@@ -186,7 +186,10 @@ private fun AppRoot(vm: MainViewModel) {
         pickerSlot?.let { slot ->
             LoginMethodPicker(
                 slot = slot,
+                preferred = com.sparkbox.webview.LoginMethod.values()
+                    .firstOrNull { it.name == state.loginMethodDefault },
                 onSelect = { method ->
+                    vm.setLoginMethodDefault(method)
                     pickerSlot = null
                     route = Route.Login(slot, method)
                 },

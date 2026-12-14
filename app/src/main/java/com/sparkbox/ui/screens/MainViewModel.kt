@@ -56,6 +56,8 @@ data class HomeState(
     val retryEnabled: Boolean = true,
     val riskMode: RiskMode = RiskMode.CONSERVATIVE,
     val randomDelayMax: Int = SparkService.DEFAULT_RANDOM_DELAY_SECONDS,
+    /** 上次用过的登录方式名（LoginMethod.name），选择器里排最前。 */
+    val loginMethodDefault: String = "",
     val running: Boolean = false,
     val message: String = ""
 ) {
@@ -120,6 +122,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     retryEnabled = retry,
                     riskMode = mode,
                     randomDelayMax = delay,
+                    loginMethodDefault = settings
+                        .firstOrNull { it.key == "login_method_default" }?.value ?: "",
                     running = current.running,
                     message = current.message
                 )
@@ -202,6 +206,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** 切换风控模式。只写模式本身，不动用户已自定义的窗口/延迟，避免切换时静默覆盖。 */
     fun setRiskMode(mode: RiskMode) {
         viewModelScope.launch { db.settingDao().put(KEY_RISK_MODE, mode.settingValue) }
+    }
+
+    fun setLoginMethodDefault(method: com.sparkbox.webview.LoginMethod) {
+        viewModelScope.launch { db.settingDao().put("login_method_default", method.name) }
     }
 
     fun setSparkEnabled(enabled: Boolean) {
