@@ -239,7 +239,7 @@ fun LoginScreen(
  * 在首页点一下「登录」按钮，帮用户把扫码弹窗叫出来。
  * 只点文字恰好是「登录」的最内层元素，点不到就返回 none 下次再试。
  */
-private const val LOGIN_BUTTON_JS = """(function(){try{
+internal const val LOGIN_BUTTON_JS = """(function(){try{
 var b=document.querySelectorAll('button');
 for(var i=0;i<b.length;i++){if((b[i].textContent||'').trim()==='登录'){b[i].click();return 'clicked';}}
 var a=document.querySelectorAll('a,span,div,p');
@@ -255,7 +255,7 @@ return 'none';}catch(e){return 'err';}})()"""
  * 验证码页签 #douyin_login_comp_mobile_title，扫码内容 #douyin_login_comp_scan_code_login_content，
  * 验证码内容 #douyin_login_comp_mobile_code_login_content。
  */
-private fun loginPanelScript(mode: LoginMethod): String {
+internal fun loginPanelScript(mode: LoginMethod): String {
     // 账号模式：先切到抖音的「验证码登录」，再看有没有「密码登录」页签，有就切过去。
     // 扫码模式：切到「扫码登录」，只留二维码容器。
     val body = if (mode == LoginMethod.ACCOUNT) ACCOUNT_PANEL_JS else SCAN_PANEL_JS
@@ -311,7 +311,7 @@ else if(code){
 """
 
 /** 隔离脚本返回值的固定前缀（isolated:<account|password|qrcode>|ok）。 */
-private const val ISOLATED_PREFIX = "isolated:"
-private const val ISOLATED_ACCOUNT = "account"
-private const val ISOLATED_PASSWORD = "password"
-private const val ISOLATED_QRCODE = "qrcode"
+internal const val ISOLATED_PREFIX = "isolated:"
+internal const val ISOLATED_ACCOUNT = "account"
+internal const val ISOLATED_PASSWORD = "password"
+internal const val ISOLATED_QRCODE = "qrcode"

@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sparkbox.ui.screens.BackupScreen
+import com.sparkbox.ui.screens.BridgeLoginScreen
 import com.sparkbox.ui.screens.BindScreen
 import com.sparkbox.ui.screens.CookieLoginScreen
 import com.sparkbox.ui.screens.DiagnosticScreen
@@ -109,7 +110,8 @@ private fun AppRoot(vm: MainViewModel) {
                         onWebLogin = { route = Route.Login(current.slot, LoginMethod.QR) }
                     )
                 } else {
-                    LoginScreen(
+                    // 中间页：抖音页面只在 1dp 隐藏 WebView 里跑，用户看到的是本 App 的界面
+                    BridgeLoginScreen(
                         slot = current.slot,
                         method = current.method,
                         onDone = onDone,
