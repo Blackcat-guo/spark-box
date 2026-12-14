@@ -13,8 +13,12 @@ object LoginFlow {
     data class Profile(val nickname: String, val avatarUrl: String)
 
     private val LOGIN_KEYWORDS = listOf("登录", "扫码", "验证码", "安全验证", "身份验证", "请先登录")
+    /**
+     * 真正的登录态 Cookie。**不能包含 passport_csrf_token**：
+     * 那是匿名访问也会下发的 CSRF 令牌，用它判断会出现「没扫码就显示已登录」。
+     */
     private val LOGIN_COOKIE_NAMES = setOf(
-        "sessionid", "sessionid_ss", "sid_guard", "sid_tt", "passport_csrf_token"
+        "sessionid", "sessionid_ss", "sid_guard", "sid_tt"
     )
 
     /** 页面文本是否含登录/验证特征。 */

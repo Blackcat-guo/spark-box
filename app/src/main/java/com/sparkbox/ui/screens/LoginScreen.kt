@@ -60,6 +60,8 @@ fun LoginScreen(
     var loggedIn by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
+    var reloadTick by remember { mutableStateOf(0) }
+    var pageTitle by remember { mutableStateOf("") }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -72,23 +74,28 @@ fun LoginScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(reloadTick) {
         try {
             browser.clearStorage()
         } catch (e: Exception) {
             // 清空失败不阻断登录
         }
         try {
-            // 直接进聊天页：未登录时抖音会在这里给二维码，登录后就是会话列表，
-            // 省掉一次「首页 → 点登录 → 找二维码」的跳转。
-            browser.load(DouyinDomScript.CHAT_URL)
+            // 桌面版首页：右上角有「登录」入口，点开就是扫码弹窗。
+            browser.load("https://www.douyin.com/")
         } catch (e: Exception) {
             status = "页面加载失败，请检查网络"
         }
+        var triedLoginClick = false
         while (isActive) {
             try {
                 val cookies = LoginFlow.captureCookies(browser)
                 loggedIn = LoginFlow.hasLoginCookie(cookies)
+                if (!triedLoginClick && !loggedIn) {
+                    // 未登录时首页不会自动弹登录框，帮用户点一下「登录」按钮
+                    if (browser.eval(LOGIN_BUTTON_JS)?.trim() == "clicked") triedLoginClick = true
+                }
+                pageTitle = browser.eval("document.title") ?: ""
                 status = if (loggedIn) {
                     "已检测到登录，请点下方「完成登录」"
                 } else if (method == LoginMethod.ACCOUNT) {
@@ -129,10 +136,22 @@ fun LoginScreen(
             fontSize = 13.sp,
             color = if (loggedIn) IosColors.Success else Color.Gray
         )
+        if (pageTitle.isNotBlank()) {
+            Text(
+                "页面标题：" + pageTitle,
+                Modifier.padding(horizontal = 16.dp),
+                fontSize = 11.sp,
+                color = Color.Gray
+            )
+        }
         AndroidView(
             factory = { browser.webView },
             modifier = Modifier.weight(1f).fillMaxWidth()
         )
+        TextButton(
+            onClick = { reloadTick++ },
+            modifier = Modifier.align(Alignment.End).padding(end = 8.dp)
+        ) { Text("重新加载页面") }
         if (error.isNotBlank()) {
             Text(
                 error,
@@ -183,3 +202,13 @@ fun LoginScreen(
         }
     }
 }
+
+/**
+ * 在首页点一下「登录」按钮，帮用户把扫码弹窗叫出来。
+ * 只点文字恰好是「登录」的最内层元素，点不到就返回 none 下次再试。
+ */
+private const val LOGIN_BUTTON_JS = """(function(){try{
+var all=document.querySelectorAll('button,a,span,div');
+for(var i=0;i<all.length;i++){var e=all[i];
+if(e.children.length===0&&(e.textContent||'').trim()==='登录'){e.click();return 'clicked';}}
+return 'none';}catch(e){return 'err';}})()"""
